@@ -14,7 +14,7 @@ Backend: Node.js + NestJS (Express adapter) + TypeScript + SQLite (`node:sqlite`
 - Attendance Service chạy riêng trên `ATTENDANCE_PORT` (mặc định `3003`), sở hữu `ATTENDANCE_DB_FILE` và lưu dữ liệu chấm công. Service tính tổng hợp công bằng cách gọi Config và Leave Service qua API; không đọc DB của Core.
 - Payroll Service chạy riêng trên `PAYROLL_PORT` (mặc định `3005`), sở hữu `PAYROLL_DB_FILE` và lưu lương, kỳ lương, phiếu lương, điều chỉnh và ứng lương. Payroll lấy nhân viên, cấu hình, công và tăng ca qua API; không đọc DB của Core hoặc service khác.
 - Gateway không truy cập database. Lệnh `npm start` khởi chạy cả chín process; các service kiểm tra health trước khi nhận lưu lượng.
-- Gateway áp dụng timeout `GATEWAY_TIMEOUT_MS` (mặc định 5 giây); lỗi kết nối hoặc timeout trả HTTP 503 với mã `CORE_SERVICE_UNAVAILABLE`.
+- Gateway áp dụng timeout `GATEWAY_TIMEOUT_MS` (mặc định 35 giây, đủ dài cho trợ lý AI); lỗi kết nối hoặc timeout trả HTTP 503 với mã `CORE_SERVICE_UNAVAILABLE`.
 - Gateway áp dụng `IDENTITY_SERVICE_TIMEOUT_MS` (mặc định 3 giây); nếu Identity không khả dụng, request cần đăng nhập trả HTTP 503.
 - Core áp dụng timeout `EMAIL_SERVICE_TIMEOUT_MS` cho email; các lệnh thông báo/audit dùng `NOTIFICATION_SERVICE_TIMEOUT_MS`, không chặn nghiệp vụ và ghi lỗi nếu gửi thất bại.
 - Core áp dụng `CONFIG_SERVICE_TIMEOUT_MS` khi gọi Config Service. Nếu service tạm ngừng, các phép tính nghiệp vụ tiếp tục dùng bản cache cuối cùng; API cấu hình trả lỗi 503 khi không thể liên lạc với service.

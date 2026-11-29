@@ -34,7 +34,9 @@ export function createGateway(options: GatewayOptions = {}) {
   if (identity.protocol !== 'http:' && identity.protocol !== 'https:') {
     throw new Error('IDENTITY_SERVICE_URL must use HTTP or HTTPS');
   }
-  const timeoutMs = options.timeoutMs ?? Number(process.env.GATEWAY_TIMEOUT_MS ?? 5000);
+  // Phải dài hơn thời gian trợ lý có thể chờ Ollama; nếu không Gateway sẽ
+  // trả 503 sau 5 giây dù Core vẫn đang xử lý bình thường.
+  const timeoutMs = options.timeoutMs ?? Number(process.env.GATEWAY_TIMEOUT_MS ?? 35000);
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
     throw new Error('GATEWAY_TIMEOUT_MS must be a positive integer');
   }
