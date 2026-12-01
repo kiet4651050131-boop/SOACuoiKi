@@ -21,6 +21,7 @@ const routes: LegacyApiRoute[] = [
   { path: '/api/overtime', handler: require('../routes/overtime') },
   { path: '/api/payroll', handler: require('../routes/payroll') },
   { path: '/api/reports', handler: require('../routes/reports') },
+  { path: '/api/analytics', handler: require('../routes/analytics') },
   { path: '/api/alerts', handler: require('../routes/alerts') },
   { path: '/api/history', handler: require('../routes/history') },
   { path: '/api/notifications', handler: require('../routes/notifications') },

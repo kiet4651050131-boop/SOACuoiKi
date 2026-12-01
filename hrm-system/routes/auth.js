@@ -50,8 +50,44 @@ router.post('/login', wrap(async (req, res) => {
       ip: req.ip,
     },
   });
-  audit(result.user, 'Đăng nhập');
+  if (result.requires_2fa) audit(result.user, 'Đăng nhập mật khẩu, chờ xác minh 2FA');
+  else if (result.setup_required) audit(result.user, 'Đăng nhập mật khẩu, yêu cầu thiết lập 2FA');
+  else audit(result.user, 'Đăng nhập');
   res.json(result);
+}));
+
+router.post('/2fa/setup', wrap(async (req, res) => {
+  res.json(await callIdentityService('/internal/v1/auth/2fa/setup', { method: 'POST', body: { setup_token: req.body?.setup_token } }));
+}));
+
+router.post('/2fa/setup-authenticated', auth, wrap(async (req, res) => {
+  res.json(await callIdentityService('/internal/v1/auth/2fa/setup-authenticated', { method: 'POST', body: { user_id: req.user.id } }));
+}));
+
+router.post('/2fa/confirm', wrap(async (req, res) => {
+  const result = await callIdentityService('/internal/v1/auth/2fa/confirm', { method: 'POST', body: { setup_token: req.body?.setup_token, code: req.body?.code } });
+  audit(result.user || { email: '-' }, 'Bật xác thực hai lớp');
+  res.json(result);
+}));
+
+router.post('/2fa/verify', wrap(async (req, res) => {
+  const result = await callIdentityService('/internal/v1/auth/2fa/verify', { method: 'POST', body: { challenge_token: req.body?.challenge_token, code: req.body?.code, ip: req.ip } });
+  audit(result.user, 'Đăng nhập 2FA thành công');
+  res.json(result);
+}));
+
+router.post('/2fa/recovery-email', wrap(async (req, res) => {
+  res.json(await callIdentityService('/internal/v1/auth/2fa/recovery-email', { method: 'POST', body: { challenge_token: req.body?.challenge_token, ip: req.ip } }));
+}));
+
+router.post('/2fa/account-verification', wrap(async (req, res) => {
+  const result = await callIdentityService('/internal/v1/auth/2fa/account-verification', { method: 'POST', body: { challenge_token: req.body?.challenge_token, code: req.body?.code } });
+  audit(result.user, 'Xác minh tài khoản qua email và đăng nhập');
+  res.json(result);
+}));
+
+router.get('/2fa/status', auth, wrap(async (req, res) => {
+  res.json(await callIdentityService(`/internal/v1/auth/2fa/status?user_id=${encodeURIComponent(req.user.id)}`));
 }));
 
 router.get('/me', auth, (req, res) => res.json({ user: req.user }));

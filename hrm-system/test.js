@@ -9,6 +9,7 @@ process.env.ATTENDANCE_DB_FILE = ':memory:';
 process.env.LEAVE_DB_FILE = ':memory:';
 process.env.PAYROLL_DB_FILE = ':memory:';
 process.env.INTERNAL_SERVICE_TOKEN = 'test-internal-service-token';
+process.env.TWOFA_REQUIRED = '0';
 process.env.FACE_ENCRYPTION_KEY = 'test-face-encryption-key-32-bytes-minimum';
 process.env.NOTIFICATION_SERVICE_TIMEOUT_MS = '200';
 process.env.CONFIG_SERVICE_TIMEOUT_MS = '200';

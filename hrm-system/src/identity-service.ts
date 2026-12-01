@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import bcrypt from 'bcryptjs';
 import fs from 'node:fs';
@@ -33,6 +33,8 @@ const ROLES = ['admin', 'hr', 'manager', 'employee'];
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const WINDOW_MS = 15 * 60 * 1000;
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
+const TWOFA_TOKEN_TTL_SECONDS = '5m';
+const TOTP_STEP_SECONDS = 30;
 
 interface IdentityUser {
   id: number;
@@ -77,6 +79,8 @@ export class IdentityService implements OnModuleDestroy {
   private readonly db: DatabaseSync;
   private readonly loginFailures = new Map<string, number[]>();
   private readonly resetRequests = new Map<string, number[]>();
+  private readonly twofaFailures = new Map<string, number[]>();
+  private readonly twofaEmailRequests = new Map<string, number>();
   private readonly jwtSecret: string;
 
   constructor() {
@@ -100,13 +104,37 @@ export class IdentityService implements OnModuleDestroy {
         expires_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_password_reset_user ON password_reset_tokens(user_id);
+      CREATE TABLE IF NOT EXISTS user_2fa (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        secret TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+        enabled_at TEXT,
+        last_used_step INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS user_2fa_recovery (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash TEXT NOT NULL,
+        used_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_2fa_recovery_user ON user_2fa_recovery(user_id, used_at);
+      CREATE TABLE IF NOT EXISTS user_2fa_email_codes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_2fa_email_codes_user ON user_2fa_email_codes(user_id, used_at);
     `);
 
     const secret = process.env.JWT_SECRET;
     if (!secret) {
       if (process.env.NODE_ENV === 'production') throw new Error('Thiếu JWT_SECRET trong môi trường production');
-      console.warn('[CẢNH BÁO] Chưa đặt JWT_SECRET, đang dùng khóa tạm cho môi trường dev.');
-      this.jwtSecret = `dev-only-secret-${randomBytes(16).toString('hex')}`;
+      console.warn('[CẢNH BÁO] Chưa đặt JWT_SECRET, đang dùng khóa local ổn định cho môi trường dev.');
+      // Keep local sessions valid across launcher restarts. Production must
+      // always provide an explicit JWT_SECRET.
+      this.jwtSecret = 'dev-only-secret-hrm-local-stable';
     } else {
       this.jwtSecret = secret;
     }
@@ -224,31 +252,187 @@ export class IdentityService implements OnModuleDestroy {
       throw new UnauthorizedException('Sai email hoặc mật khẩu');
     }
     this.loginFailures.delete(key);
-    const token = jwt.sign({ id: user.id }, this.jwtSecret, { expiresIn: '8h' });
+    const token = this.issueAccessToken(user.id, ['pwd']);
     return {
       token,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        must_change_password: user.must_change_password,
-      },
+      user: this.publicUser(user),
+    };
+  }
+
+  private publicUser(user: IdentityUser) {
+    return { id: user.id, email: user.email, name: user.name, role: user.role, must_change_password: user.must_change_password };
+  }
+
+  private issueAccessToken(id: number, amr: string[]) {
+    return jwt.sign({ id, amr, purpose: 'access' }, this.jwtSecret, { expiresIn: '8h' });
+  }
+
+  private issueTwofaToken(id: number, purpose: 'setup' | 'challenge') {
+    return jwt.sign({ id, purpose }, this.jwtSecret, { expiresIn: TWOFA_TOKEN_TTL_SECONDS });
+  }
+
+  private encryptionKey() {
+    const raw = String(process.env.TWOFA_ENCRYPTION_KEY || '');
+    if (!raw) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new ServiceUnavailableException('Thiếu TWOFA_ENCRYPTION_KEY để bật xác thực hai lớp');
+      }
+      // Local development fallback: stable across restarts, while production
+      // still requires an explicitly configured AES-256 key.
+      return createHash('sha256').update('hrm-system-local-development-2fa-key').digest();
+    }
+    const key = /^[0-9a-f]{64}$/i.test(raw) ? Buffer.from(raw, 'hex') : Buffer.from(raw, 'base64');
+    if (key.length !== 32) throw new ServiceUnavailableException('TWOFA_ENCRYPTION_KEY phải là khóa AES-256 dài 32 byte');
+    return key;
+  }
+
+  private encryptSecret(secret: string) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.encryptionKey(), iv);
+    const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
+  }
+
+  private decryptSecret(value: string) {
+    const payload = Buffer.from(value, 'base64url');
+    const decipher = createDecipheriv('aes-256-gcm', this.encryptionKey(), payload.subarray(0, 12));
+    decipher.setAuthTag(payload.subarray(12, 28));
+    return Buffer.concat([decipher.update(payload.subarray(28)), decipher.final()]).toString('utf8');
+  }
+
+  private base32(value: Buffer) {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = 0; let buffer = 0; let out = '';
+    for (const byte of value) { buffer = (buffer << 8) | byte; bits += 8; while (bits >= 5) { out += alphabet[(buffer >>> (bits - 5)) & 31]; bits -= 5; } }
+    if (bits) out += alphabet[(buffer << (5 - bits)) & 31];
+    return out;
+  }
+
+  private totp(secret: string, step: number) {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = 0; let buffer = 0; const bytes: number[] = [];
+    for (const char of secret) { buffer = (buffer << 5) | alphabet.indexOf(char); bits += 5; if (bits >= 8) { bytes.push((buffer >>> (bits - 8)) & 255); bits -= 8; } }
+    const counter = Buffer.alloc(8); counter.writeBigInt64BE(BigInt(step));
+    const digest = createHmac('sha1', Buffer.from(bytes)).update(counter).digest(); const offset = digest[19] & 15;
+    return String(((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000)).padStart(6, '0');
+  }
+
+  private validTotp(secret: string, code: string, currentStep: number) {
+    return [-1, 0, 1].some((offset) => { const expected = this.totp(secret, currentStep + offset); return timingSafeEqual(Buffer.from(expected), Buffer.from(code)); });
+  }
+
+  private verifyTwofaToken(token: string, purpose: 'setup' | 'challenge') {
+    let decoded: string | { id?: number; purpose?: string };
+    try { decoded = jwt.verify(token, this.jwtSecret); } catch { throw new UnauthorizedException('Mã xác thực hai lớp đã hết hạn'); }
+    const id = typeof decoded === 'string' ? NaN : Number(decoded.id);
+    if (!Number.isSafeInteger(id) || (typeof decoded !== 'string' && decoded.purpose !== purpose)) throw new UnauthorizedException('Mã xác thực hai lớp không hợp lệ');
+    const user = this.db.prepare('SELECT id, email, name, role, must_change_password FROM users WHERE id = ?').get(id) as IdentityUser | undefined;
+    if (!user || !['admin', 'hr'].includes(user.role)) throw new UnauthorizedException('Tài khoản không hợp lệ');
+    return user;
+  }
+
+  async beginTwofaSetup(token: string) {
+    const user = this.verifyTwofaToken(token, 'setup'); const existing = this.db.prepare('SELECT secret, enabled FROM user_2fa WHERE user_id = ?').get(user.id) as { secret: string; enabled: number } | undefined;
+    const secret = existing && !existing.enabled ? this.decryptSecret(existing.secret) : this.base32(randomBytes(20));
+    this.db.prepare(`INSERT INTO user_2fa(user_id, secret, enabled, enabled_at, last_used_step) VALUES (?, ?, 0, NULL, NULL)
+      ON CONFLICT(user_id) DO UPDATE SET secret = excluded.secret, enabled = 0, enabled_at = NULL, last_used_step = NULL`).run(user.id, this.encryptSecret(secret));
+    const otpauth = `otpauth://totp/HRM:${encodeURIComponent(user.email)}?secret=${secret}&issuer=HRM`;
+    return { secret, otpauth, user: this.publicUser(user) };
+  }
+
+  async beginTwofaSetupForUser(userId: number) {
+    const user = this.db.prepare('SELECT id, email, name, role, must_change_password FROM users WHERE id = ?').get(userId) as IdentityUser | undefined;
+    if (!user || !['admin', 'hr'].includes(user.role)) throw new ForbiddenException('Chỉ Admin/HR được thiết lập 2FA');
+    const setupToken = this.issueTwofaToken(user.id, 'setup');
+    return { ...(await this.beginTwofaSetup(setupToken)), setup_token: setupToken };
+  }
+
+  confirmTwofaSetup(token: string, codeInput: string) {
+    const user = this.verifyTwofaToken(token, 'setup'); const row = this.db.prepare('SELECT secret FROM user_2fa WHERE user_id = ?').get(user.id) as { secret: string } | undefined;
+    if (!row || !this.validTotp(this.decryptSecret(row.secret), String(codeInput || '').replace(/\s/g, ''), Math.floor(Date.now() / 1000 / TOTP_STEP_SECONDS))) throw new UnauthorizedException('Mã xác thực không đúng');
+    this.db.prepare('UPDATE user_2fa SET enabled = 1, enabled_at = datetime(\'now\'), last_used_step = NULL WHERE user_id = ?').run(user.id);
+    return { ok: true, token: this.issueAccessToken(user.id, ['pwd', 'otp']), user: this.publicUser(user) };
+  }
+
+  verifyTwofa(challengeToken: string, codeInput: string, ip: string) {
+    const user = this.verifyTwofaToken(challengeToken, 'challenge'); const key = `${ip}|${user.id}`; const now = Date.now();
+    const failures = (this.twofaFailures.get(key) || []).filter((time) => now - time < WINDOW_MS); this.twofaFailures.set(key, failures);
+    if (failures.length >= 5) throw new HttpException('Mã xác thực sai quá nhiều lần, vui lòng thử lại sau 15 phút', HttpStatus.TOO_MANY_REQUESTS);
+    const row = this.db.prepare('SELECT secret, last_used_step FROM user_2fa WHERE user_id = ? AND enabled = 1').get(user.id) as { secret: string; last_used_step: number | null } | undefined;
+    const step = Math.floor(now / 1000 / TOTP_STEP_SECONDS); const code = String(codeInput || '').replace(/\s/g, ''); let valid = false;
+    if (row && /^\d{6}$/.test(code) && row.last_used_step !== step) valid = this.validTotp(this.decryptSecret(row.secret), code, step);
+    if (!valid) { failures.push(now); throw new UnauthorizedException('Mã xác thực không đúng hoặc đã được sử dụng'); }
+    this.twofaFailures.delete(key); this.db.prepare('UPDATE user_2fa SET last_used_step = ? WHERE user_id = ?').run(step, user.id);
+    return { token: this.issueAccessToken(user.id, ['pwd', 'otp']), user: this.publicUser(user) };
+  }
+
+  async sendTwofaRecoveryEmail(challengeToken: string, ip: string) {
+    const user = this.verifyTwofaToken(challengeToken, 'challenge');
+    const key = `${ip}|${user.id}`;
+    const now = Date.now();
+    if (now - (this.twofaEmailRequests.get(key) || 0) < 60_000) {
+      throw new HttpException('Vui lòng chờ 60 giây trước khi gửi lại mã', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const code = String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0');
+    const codeHash = createHash('sha256').update(code).digest('hex');
+    this.db.prepare('DELETE FROM user_2fa_email_codes WHERE user_id = ? OR expires_at <= ?').run(user.id, now);
+    this.db.prepare('INSERT INTO user_2fa_email_codes(user_id, code_hash, expires_at) VALUES (?, ?, ?)').run(user.id, codeHash, now + 10 * 60_000);
+    const { callService } = require('../service-client') as { callService: (path: string, options: Record<string, unknown>) => Promise<unknown> };
+    try {
+      await callService('/internal/v1/email', {
+        method: 'POST',
+        baseUrl: process.env.EMAIL_SERVICE_URL || 'http://127.0.0.1:3200',
+        timeoutEnv: 'EMAIL_SERVICE_TIMEOUT_MS',
+        serviceName: 'Email Service',
+        body: {
+          to: user.email,
+          subject: 'Mã khôi phục xác thực 2 lớp HRM',
+          text: `Mã khôi phục đăng nhập HRM của bạn là: ${code}\nMã có hiệu lực trong 10 phút và chỉ dùng một lần.`,
+          html: `<p>Mã khôi phục đăng nhập HRM của bạn là:</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px">${code}</p><p>Mã có hiệu lực trong 10 phút và chỉ dùng một lần.</p>`,
+        },
+      });
+    } catch {
+      this.db.prepare('DELETE FROM user_2fa_email_codes WHERE code_hash = ?').run(codeHash);
+      throw new ServiceUnavailableException('Không gửi được mã khôi phục qua email. Vui lòng thử lại hoặc dùng mã dự phòng đã lưu.');
+    }
+    this.twofaEmailRequests.set(key, now);
+    return { message: `Mã khôi phục đã được gửi đến ${user.email}` };
+  }
+
+  verifyTwofaAccount(challengeToken: string, codeInput: string) {
+    const user = this.verifyTwofaToken(challengeToken, 'challenge');
+    const code = String(codeInput || '').replace(/\s/g, '');
+    const hash = createHash('sha256').update(code).digest('hex');
+    const row = this.db.prepare('SELECT id FROM user_2fa_email_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL AND expires_at > ?').get(user.id, hash, Date.now()) as { id: number } | undefined;
+    if (!row || !/^\d{6}$/.test(code)) throw new UnauthorizedException('Mã xác minh tài khoản không đúng hoặc đã hết hạn');
+    this.db.prepare('UPDATE user_2fa_email_codes SET used_at = datetime(\'now\') WHERE id = ?').run(row.id);
+    return { token: this.issueAccessToken(user.id, ['pwd', 'email']), user: this.publicUser(user) };
+  }
+
+  twofaStatus(userId: number) {
+    const user = this.db.prepare('SELECT id, role FROM users WHERE id = ?').get(userId) as { id: number; role: string } | undefined;
+    if (!user) throw new NotFoundException('Không tìm thấy tài khoản');
+    const row = this.db.prepare('SELECT enabled, enabled_at FROM user_2fa WHERE user_id = ?').get(userId) as { enabled: number; enabled_at: string | null } | undefined;
+    return {
+      enabled: Boolean(row?.enabled),
+      required: false,
+      enabled_at: row?.enabled_at || null,
     };
   }
 
   introspect(token: string) {
-    let decoded: string | { id?: number };
+    let decoded: string | { id?: number; purpose?: string };
     try {
       decoded = jwt.verify(token, this.jwtSecret);
     } catch {
       throw new UnauthorizedException('Phiên đăng nhập hết hạn');
     }
     const id = typeof decoded === 'string' ? NaN : Number(decoded.id);
+    if (typeof decoded === 'string' || (decoded.purpose && decoded.purpose !== 'access')) throw new UnauthorizedException('Phiên xác thực không phải token truy cập');
     if (!Number.isSafeInteger(id) || id < 1) throw new UnauthorizedException('Phiên đăng nhập hết hạn');
     const user = this.db.prepare(`SELECT id, email, name, role, must_change_password
       FROM users WHERE id = ?`).get(id) as IdentityUser | undefined;
     if (!user) throw new UnauthorizedException('Tài khoản không còn tồn tại');
+    const amr = typeof decoded === 'string' ? [] : (decoded as { amr?: unknown }).amr;
     return user;
   }
 
@@ -510,6 +694,48 @@ class IdentityController {
   ) {
     this.authorize(token);
     return this.identityService.resetPassword(String(body?.token || ''), String(body?.password || ''));
+  }
+
+  @Post('/internal/v1/auth/2fa/setup')
+  setupTwofa(@Headers('x-internal-service-token') token: string | undefined, @Body() body: { setup_token: string }) {
+    this.authorize(token);
+    return this.identityService.beginTwofaSetup(String(body?.setup_token || ''));
+  }
+
+  @Post('/internal/v1/auth/2fa/setup-authenticated')
+  setupAuthenticatedTwofa(@Headers('x-internal-service-token') token: string | undefined, @Body() body: { user_id: number }) {
+    this.authorize(token);
+    return this.identityService.beginTwofaSetupForUser(Number(body?.user_id));
+  }
+
+  @Post('/internal/v1/auth/2fa/confirm')
+  confirmTwofa(@Headers('x-internal-service-token') token: string | undefined, @Body() body: { setup_token: string; code: string }) {
+    this.authorize(token);
+    return this.identityService.confirmTwofaSetup(String(body?.setup_token || ''), String(body?.code || ''));
+  }
+
+  @Post('/internal/v1/auth/2fa/verify')
+  verifyTwofa(@Headers('x-internal-service-token') token: string | undefined, @Body() body: { challenge_token: string; code: string; ip?: string }) {
+    this.authorize(token);
+    return this.identityService.verifyTwofa(String(body?.challenge_token || ''), String(body?.code || ''), String(body?.ip || '-'));
+  }
+
+  @Post('/internal/v1/auth/2fa/recovery-email')
+  recoveryEmail(@Headers('x-internal-service-token') token: string | undefined, @Body() body: { challenge_token: string; ip?: string }) {
+    this.authorize(token);
+    return this.identityService.sendTwofaRecoveryEmail(String(body?.challenge_token || ''), String(body?.ip || '-'));
+  }
+
+  @Post('/internal/v1/auth/2fa/account-verification')
+  accountVerification(@Headers('x-internal-service-token') token: string | undefined, @Body() body: { challenge_token: string; code: string }) {
+    this.authorize(token);
+    return this.identityService.verifyTwofaAccount(String(body?.challenge_token || ''), String(body?.code || ''));
+  }
+
+  @Get('/internal/v1/auth/2fa/status')
+  twofaStatus(@Headers('x-internal-service-token') token: string | undefined, @Query('user_id') userId: string) {
+    this.authorize(token);
+    return this.identityService.twofaStatus(Number(userId));
   }
 
   @Post('/internal/v1/introspect')

@@ -394,6 +394,15 @@ async function doReg(){
 async function doLogin(){
  try{var r=await api('/auth/login','POST',{email:$('a_e').value,password:$('a_p').value});setTok(r.token);me=r.user;if(me.must_change_password)return forcePasswordChange();view='dash';render()}
  catch(e){authUI('login',e.message)}}
+function twofaUI(challenge,user,msg){
+ $('app').innerHTML='<div class="auth"><div class="auth-r" style="margin:auto"><div class="auth-f"><h2>Xác minh 2 lớp</h2><div class="mut">Nhập mã 6 số từ ứng dụng Authenticator cho <b>'+esc(user.email)+'</b>.</div><label>Mã xác thực</label><input id="twofa_code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" autofocus>'+ (msg?'<div class="err">'+esc(msg)+'</div>':'') +'<div style="display:flex;gap:8px;margin-top:18px"><button class="btn" style="flex:1" onclick="submitTwofa(\''+esc(challenge)+'\')">Xác minh</button><button class="btn g" onclick="authUI(\'login\')">Thoát</button></div><p class="mut" style="margin-top:14px">Có thể nhập mã khôi phục 10 ký tự nếu mất thiết bị.</p></div></div></div>';
+ $('twofa_code').focus();$('twofa_code').onkeydown=function(e){if(e.key==='Enter')submitTwofa(challenge)}
+}
+async function submitTwofa(challenge){try{var r=await api('/auth/2fa/verify','POST',{challenge_token:challenge,code:$('twofa_code').value});setTok(r.token);me=r.user;view='dash';render()}catch(e){twofaUI(challenge,{email:''},e.message)}}
+async function setupTwofaUI(token,user,msg){try{var r=await api('/auth/2fa/setup','POST',{setup_token:token});$('app').innerHTML='<div class="auth"><div class="auth-r" style="margin:auto"><div class="auth-f"><h2>Bật xác thực 2 lớp</h2><div class="mut">Mở Google Authenticator hoặc Microsoft Authenticator rồi quét mã QR bên dưới.</div><div class="card" style="margin-top:18px;text-align:center"><img src="'+esc(r.qr_code)+'" alt="Mã QR thiết lập 2FA" style="width:220px;height:220px;image-rendering:auto;background:#fff;padding:8px;border-radius:10px"><p class="mut">Mã QR được tạo cục bộ trong hệ thống.</p><details><summary>Không quét được? Hiện secret dự phòng</summary><strong style="display:block;margin-top:10px;font:700 18px monospace;letter-spacing:2px;user-select:all;word-break:break-all">'+esc(r.secret)+'</strong></details></div><label>Mã 6 số để xác nhận</label><input id="setup_code" inputmode="numeric" maxlength="6" autofocus>'+(msg?'<div class="err">'+esc(msg)+'</div>':'')+'<button class="btn" style="width:100%;margin-top:18px" onclick="confirmTwofa(\''+esc(token)+'\',\''+esc(user.email)+'\')">Bật 2FA</button></div></div></div>';$('setup_code').focus()}catch(e){toast(e.message,'error')}}
+async function confirmTwofa(token,email){try{var r=await api('/auth/2fa/confirm','POST',{setup_token:token,code:$('setup_code').value});setTok(r.token);me=r.user;recoveryUI(r.recovery_codes)}catch(e){setupTwofaUI(token,{email:email},e.message)}}
+function recoveryUI(codes){$('app').innerHTML='<div class="auth"><div class="auth-r" style="margin:auto"><div class="auth-f"><h2>Lưu mã khôi phục</h2><div class="mut">Mỗi mã chỉ dùng được một lần. Hãy lưu an toàn trước khi tiếp tục.</div><div class="card" style="margin-top:18px;font:700 18px/2 monospace;letter-spacing:2px;user-select:all;text-align:center">'+codes.map(esc).join('<br>')+'</div><label><input id="recovery_saved" type="checkbox" style="width:auto;margin-right:8px">Tôi đã lưu các mã khôi phục</label><button id="recovery_continue" class="btn" style="width:100%;margin-top:18px" disabled onclick="view=\'dash\';render()">Tiếp tục vào hệ thống</button></div></div></div>';$('recovery_saved').onchange=function(){$('recovery_continue').disabled=!this.checked}}
+async function start2faSetup(){try{var r=await api('/auth/2fa/setup-authenticated','POST');setupTwofaUI(r.setup_token||'',r.user)}catch(e){toast(e.message,'error')}}
 function logout(){setTok(null);me=null;authUI('login')}
 function forgotPasswordUI(msg,ok){
  $('app').onkeydown=function(e){if(e.key==='Enter')requestPasswordReset()};
@@ -467,7 +476,10 @@ async function render(){
  try{[depts,poss]=await Promise.all([api('/departments'),api('/positions')]);await({dash:vDash,att:vAtt,kiosk:vKiosk,leave:vLeave,overtime:vOvertime,pay:vPay,assistant:vAssistant,reports:vReports,alerts:vAlerts,notifications:vNotifications,cfg:vCfg,emps:vEmps,profile:vProfile,org:vOrg,users:vUsers,logs:vLogs})[view]()}
  catch(e){if(e.message!=='401')$('v').innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
 function navToggle(o){var a=$('sb'),b=$('scrim');if(a)a.classList.toggle('open',o);if(b)b.classList.toggle('open',o)}
-function go(v){view=v;q='';fd='';resetViews();render()}
+function routeForView(v){return {dash:'tong-quan',reports:'bao-cao',emps:'nhan-vien',att:'cham-cong',leave:'nghi-phep',overtime:'tang-ca',pay:'bang-luong',org:'co-cau',cfg:'cau-hinh',profile:'ho-so'}[v]||v}
+function viewFromHash(){var value=(location.hash||'#/tong-quan').replace(/^#\/?/,'');return { 'tong-quan':'dash','bao-cao':'reports','nhan-vien':'emps','cham-cong':'att','nghi-phep':'leave','tang-ca':'overtime','bang-luong':'pay','co-cau':'org','cau-hinh':'cfg','ho-so':'profile' }[value]||'dash'}
+function go(v){view=v;q='';fd='';resetViews();var next='#/'+routeForView(v);if(location.hash!==next)history.pushState({view:v},'',next);render()}
+window.addEventListener('popstate',function(){var next=viewFromHash();if(next!==view){view=next;resetViews();render()}})
 function fail(e){if(e.message!=='401')toast(e.message,'error')}
 
 /* MODAL */
@@ -499,6 +511,15 @@ async function sendAssistant(){
  try{var r=await api('/assistant/chat','POST',{message:message,history:assistantHistory});assistantHistory.push({message:message,tool:r.tool});assistantHistory=assistantHistory.slice(-6);log.innerHTML+='<p><b>Trợ lý:</b> '+esc(r.message)+'</p>';log.scrollTop=log.scrollHeight}catch(e){log.innerHTML+='<p class="err">'+esc(e.message)+'</p>'}
 }
 
+/* 2FA recovery login helpers */
+function twofaUI(challenge,user,msg,recoveryMode){
+ var label=recoveryMode?'Mã khôi phục 10 ký tự':'Mã xác thực 6 số';
+ $('app').innerHTML='<div class="auth"><div class="auth-r" style="margin:auto"><div class="auth-f"><h2>Xác minh 2 lớp</h2><div class="mut">'+(recoveryMode?'Nhập mã đã được gửi đến email của bạn.':'Nhập mã từ ứng dụng Authenticator cho <b>'+esc(user.email)+'</b>.')+'</div><label>'+label+'</label><input id="twofa_code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" autofocus>'+ (msg?'<div class="err">'+esc(msg)+'</div>':'') +'<div style="display:flex;gap:8px;margin-top:18px"><button class="btn" style="flex:1" onclick="submitTwofa(\''+esc(challenge)+'\',\''+esc(user.email)+'\')">Xác minh</button><button class="btn g" onclick="authUI(\'login\')">Thoát</button></div><p class="mut" style="margin-top:14px"><a href="#" onclick="requestTwofaRecovery(\''+esc(challenge)+'\',\''+esc(user.email)+'\');return false">Gửi mã khôi phục về email</a><br>Hoặc nhập một mã khôi phục đã lưu.</p></div></div></div>';
+ $('twofa_code').focus();$('twofa_code').onkeydown=function(e){if(e.key==='Enter')submitTwofa(challenge,user.email)}
+}
+async function requestTwofaRecovery(challenge,email){try{var r=await api('/auth/2fa/recovery-email','POST',{challenge_token:challenge});twofaUI(challenge,{email:email},r.message,true)}catch(e){twofaUI(challenge,{email:email},e.message,true)}}
+async function submitTwofa(challenge,email){try{var r=await api('/auth/2fa/verify','POST',{challenge_token:challenge,code:$('twofa_code').value});setTok(r.token);me=r.user;view='dash';render()}catch(e){twofaUI(challenge,{email:email},e.message)}}
+
 /* PROFILE */
 async function vProfile(){
  var result=await api('/employees?q='+encodeURIComponent(me.email));
@@ -513,10 +534,15 @@ async function vProfile(){
   ['Chức danh',employee.position||'Chưa cập nhật'],['Trạng thái',employee.status||'Chưa cập nhật'],
   ['Ngày vào làm',employee.start_date||'Chưa cập nhật']];
  var canEdit=mng()||employee.email.toLowerCase()===me.email.toLowerCase();
- $('v').innerHTML='<div class="card"><div class="profile-head"><div class="profile-person">'+avatar(employee.name,true)+'<div><h2>'+esc(employee.name)+'</h2><span class="mut">'+ROLES[me.role]+' · Hồ sơ nhân viên</span></div></div>'+
+ var security='';
+ if(false && (me.role==='admin'||me.role==='hr')){
+  var twofa=await api('/auth/2fa/status').catch(function(){return null});
+  security='<div class="card" style="margin-top:16px"><h2>Bảo mật tài khoản</h2><p class="mut">Xác thực hai lớp giúp bảo vệ dữ liệu lương và hồ sơ nhân sự.</p>'+(twofa?'<p><span class="tag '+(twofa.enabled?'t-ok':'t-wa')+'">'+(twofa.enabled?'Đã bật 2FA':'Chưa bật 2FA')+'</span></p>'+(!twofa.enabled?'<button class="btn" onclick="start2faSetup()">Thiết lập 2FA</button>':'<p class="mut">Tài khoản sẽ yêu cầu mã Authenticator ở lần đăng nhập tiếp theo.</p>'):'<div class="err">Chưa kết nối được chức năng 2FA. Hãy khởi động lại server rồi tải lại trang.</div>')+'</div>';
+ }
+ $('v').innerHTML='<div class="card"><div class="profile-head"><div class="profile-person">'+avatar(employee.name,true)+'<div><h2>'+esc(employee.name)+'</h2><span class="mut">'+ROLES[me.role]+' · Hồ sơ nhân viên</span></div></div>'+ 
  '<div class="profile-actions">'+(canEdit?'<button class="btn g" onclick="empForm('+employee.id+')">Chỉnh sửa hồ sơ</button>':'')+
  '<button class="btn g" onclick="showHistory('+employee.id+')">Lịch sử thay đổi</button></div></div>'+
- '<div class="profile-fields">'+fields.map(function(field){return '<div class="profile-field"><span>'+field[0]+'</span><b>'+esc(field[1])+'</b></div>'}).join('')+'</div></div>';
+ '<div class="profile-fields">'+fields.map(function(field){return '<div class="profile-field"><span>'+field[0]+'</span><b>'+esc(field[1])+'</b></div>'}).join('')+'</div></div>'+security;
 }
 
 /* EMPLOYEES */
@@ -589,5 +615,5 @@ async function delUser(id){if(!confirm('Xóa tài khoản này? Hồ sơ nhân v
 async function vLogs(){var l=await api('/logs');
  $('v').innerHTML='<div class="card tw"><table><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th></tr>'+l.map(function(x){return '<tr><td style="white-space:nowrap">'+esc(x.at)+'</td><td>'+esc(x.user_email)+'</td><td>'+esc(x.action)+'</td></tr>'}).join('')+'</table></div>'}
 
-(function(){var token=new URLSearchParams(location.search).get('reset');if(token){setTok(null);resetPasswordUI(token);return}(async function(){if(TOKEN){try{me=(await api('/auth/me')).user;if(me.must_change_password)return forcePasswordChange();return render()}catch(e){setTok(null)}}try{regOpen=(await api('/auth/status')).registrationOpen}catch(e){}authUI('login')})()})();
+(function(){var token=new URLSearchParams(location.search).get('reset');if(token){setTok(null);resetPasswordUI(token);return}view=viewFromHash();(async function(){if(TOKEN){try{me=(await api('/auth/me')).user;if(me.must_change_password)return forcePasswordChange();return render()}catch(e){setTok(null)}}try{regOpen=(await api('/auth/status')).registrationOpen}catch(e){}authUI('login')})()})();
 </script></body></html>

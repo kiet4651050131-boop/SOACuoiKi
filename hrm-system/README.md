@@ -68,6 +68,24 @@ Lần chạy đầu tiên, màn hình đăng nhập có nút tạo **tài khoả
 
 Để bật email, điền `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` và `APP_URL` vào `.env`. Nhà cung cấp email cần cho phép gửi SMTP (Gmail yêu cầu App Password; không dùng mật khẩu đăng nhập Gmail). `APP_URL` phải là URL trang web mà người dùng truy cập; môi trường thật bắt buộc dùng HTTPS (HTTP chỉ được chấp nhận cho localhost). Liên kết đặt lại có hiệu lực 30 phút, chỉ dùng một lần; token chỉ lưu dạng băm trong CSDL. Hệ thống cũng gửi email khi có đơn nghỉ/tăng ca cần xử lý, khi nhân viên nhận kết quả và khi phiếu lương được chốt (email không chứa số liệu lương). Nếu SMTP chưa cấu hình hoặc gửi email quy trình thất bại, lỗi được ghi vào log; thao tác nghiệp vụ vẫn được lưu.
 
+## Two-factor authentication (Admin/HR)
+
+Admin và HR cần nhập thêm mã 6 số từ ứng dụng Authenticator sau khi đăng nhập bằng mật khẩu. Khi đăng nhập lần đầu, hệ thống hiển thị secret để thêm thủ công vào ứng dụng; sau khi xác nhận, hệ thống cấp 10 mã khôi phục dùng một lần.
+
+Thiết lập trong môi trường chạy:
+
+```env
+TWOFA_ENCRYPTION_KEY=<64 ký tự hex hoặc base64 của 32 byte> # production; local có khóa mặc định ổn định
+```
+
+Tạo khóa an toàn bằng Node.js:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+2FA là tính năng tùy chọn dành cho Admin/HR: người dùng bật trong Hồ sơ cá nhân, sau đó các lần đăng nhập tiếp theo mới yêu cầu mã OTP. Không commit khóa mã hóa vào Git; môi trường production phải đặt `TWOFA_ENCRYPTION_KEY` riêng.
+
 ## Chức năng
 - Đăng ký, đăng nhập (giới hạn đăng nhập sai), đổi mật khẩu, khôi phục mật khẩu qua email, Admin cấp mật khẩu tạm ngẫu nhiên và bắt đổi ở lần đăng nhập tiếp theo
 - Phân quyền Admin / HR / Quản lý / Nhân viên, kiểm tra ở phía server

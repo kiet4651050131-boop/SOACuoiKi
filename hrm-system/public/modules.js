@@ -629,6 +629,10 @@ async function reportCsv() {
 /* ================= TRUNG TÂM CẢNH BÁO ================= */
 async function vAlerts() {
   var result = await api('/alerts?month=' + encodeURIComponent(alertMonth));
+  // The API uses critical/warning/info; keep the display aligned with it.
+  result.summary = result.summary || {};
+  result.summary.high = result.summary.critical ?? result.summary.high ?? 0;
+  result.summary.medium = result.summary.warning ?? result.summary.medium ?? 0;
   var emergencyRecords = await api('/attendance/emergency-records?month=' + encodeURIComponent(alertMonth)).catch(function () { return []; });
   var h = '<div class="bar"><input type="month" value="' + alertMonth + '" style="width:auto;flex:none" onchange="if(this.value){alertMonth=this.value;render()}"><span class="sp"></span><button class="btn g" onclick="render()">Làm mới</button></div>';
   h += '<div class="kpis">' + kpi('Tổng cảnh báo', result.summary.total, 'tháng ' + result.month, 'doc') + kpi('Mức nghiêm trọng', result.summary.high, 'cần xử lý trước khi chốt','check') + kpi('Cảnh báo vừa', result.summary.medium, 'cần rà soát','clock') + kpi('Có thể chốt lương', result.can_lock ? 'Có' : 'Chưa', result.period ? result.period.status : 'Chưa tạo kỳ', 'pay') + '</div>';
@@ -691,4 +695,69 @@ async function showHistory(employeeId) {
     }).join('') + (rows.length ? '' : '<p class="empty">Chưa có thay đổi nào được ghi nhận.</p>') + '</div>';
     modal('Lịch sử · ' + esc(rows[0] ? rows[0].employee_name : 'Hồ sơ nhân viên'), [], {}, async function () {}, html, 'Đóng');
   } catch (error) { fail(error); }
+}
+
+/* ================= LUỒNG ĐĂNG KÝ KHUÔN MẶT CÓ HR DUYỆT ================= */
+var kioskEnrollSamples = [], kioskEnrollImage = '', kioskEnrollQuality = null;
+function faceStatusText(status, open) {
+  if (status === 'approved' && open) return 'Đã duyệt · đã được HR mở quyền đăng ký lại';
+  return ({ pending: 'Chờ HR duyệt', approved: 'Đã duyệt', rejected: 'Bị từ chối', re_enroll_pending: 'Chờ HR duyệt yêu cầu đăng ký lại', not_registered: 'Chưa đăng ký' }[status] || 'Chưa đăng ký');
+}
+function kioskCaptureSample() {
+  var video = $('kioskVideo');
+  if (!kioskReady || !kioskDescriptor || !video || !video.videoWidth) return toast('Hãy mở camera và chờ kiểm tra khuôn mặt xong.', 'error');
+  if (kioskEnrollSamples.length >= 5) return toast('Đã đủ tối đa 5 mẫu.', 'error');
+  kioskEnrollSamples.push(kioskDescriptor.slice());
+  var canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+  var ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  var pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data, total = 0;
+  for (var i = 0; i < pixels.length; i += 4) total += (pixels[i] * .299 + pixels[i + 1] * .587 + pixels[i + 2] * .114) / 255;
+  kioskEnrollQuality = { face_count: 1, face_width: Math.round(Number(kioskFaceBox && kioskFaceBox.width) || video.videoWidth), brightness: total / (pixels.length / 4) };
+  if (!kioskEnrollImage) kioskEnrollImage = canvas.toDataURL('image/jpeg', .72);
+  var counter = $('kioskSampleCount'); if (counter) counter.textContent = kioskEnrollSamples.length;
+  var status = $('kioskStatus'); if (status) status.textContent = 'Đã chụp ' + kioskEnrollSamples.length + '/3–5 mẫu. Có thể chụp thêm hoặc gửi HR.';
+}
+async function kioskEnroll() {
+  var consent = $('kioskConsent');
+  if (!consent || !consent.checked) return toast('Bạn cần đồng ý nội dung xử lý dữ liệu trước khi đăng ký.', 'error');
+  if (kioskEnrollSamples.length < 3) return toast('Hãy chụp ít nhất 3 mẫu khuôn mặt.', 'error');
+  try {
+    var result = await api('/kiosk/enroll', 'POST', { consent: true, samples: kioskEnrollSamples, image: kioskEnrollImage, quality: kioskEnrollQuality });
+    toast('Đã gửi hồ sơ. Vui lòng chờ HR duyệt.', 'success'); kioskStop(); kioskEnrollSamples = []; kioskEnrollImage = ''; render();
+  } catch (e) { fail(e); }
+}
+async function kioskDecision(employeeId, status) {
+  var reason = '';
+  if (status === 'rejected') { reason = prompt('Nhập lý do từ chối bắt buộc:') || ''; if (!reason.trim()) return toast('Phải nhập lý do từ chối.', 'error'); }
+  try { await api('/kiosk/faces/' + employeeId, 'PUT', { status: status, reason: reason }); toast(status === 'approved' ? 'Đã duyệt khuôn mặt.' : 'Đã từ chối khuôn mặt.', 'success'); render(); } catch (e) { fail(e); }
+}
+async function kioskReopen(employeeId) {
+  try { await api('/kiosk/faces/' + employeeId, 'PUT', { status: 'reopen' }); toast('Đã mở quyền chụp lại cho nhân viên.', 'success'); render(); } catch (e) { fail(e); }
+}
+function kioskRequestReEnroll(employeeId) {
+  modal('Yêu cầu đăng ký lại khuôn mặt', [['reason', 'Lý do bắt buộc', 'area']], {}, async function (value) {
+    if (!String(value.reason || '').trim()) throw new Error('Lý do đăng ký lại là bắt buộc');
+    await api('/kiosk/faces/' + employeeId + '/re-enroll-request', 'POST', { reason: value.reason });
+  }, '<p class="mut">Khuôn mặt cũ vẫn được dùng chấm công cho đến khi mẫu mới được HR duyệt.</p>', 'Gửi yêu cầu');
+}
+async function kioskReviewImage(employeeId) {
+  try { var result = await api('/kiosk/faces/' + employeeId + '/image'); modal('Ảnh đối chiếu HR', [], {}, async function () {}, '<img src="' + esc(result.data_url) + '" alt="Ảnh khuôn mặt chờ duyệt" style="max-width:100%;max-height:420px;border-radius:12px">', 'Đóng'); } catch (e) { fail(e); }
+}
+async function vKiosk() {
+  kioskStop(); kioskEnrollSamples = []; kioskEnrollImage = ''; kioskEnrollQuality = null;
+  var faceState = await api('/kiosk/face').catch(function () { return { status: 'not_registered' }; });
+  var reviewFaces = mng() ? await api('/kiosk/faces').catch(function () { return []; }) : [];
+  var statusText = faceStatusText(faceState.status, faceState.reenroll_allowed);
+  var captureAllowed = faceState.status === 'not_registered' || faceState.status === 'rejected' || faceState.reenroll_allowed;
+  var h = '<div class="card"><h2>Đăng ký khuôn mặt & chấm công</h2><p class="mut">Bạn đang đăng nhập bằng tài khoản của mình. Ảnh chỉ giữ tạm để HR đối chiếu rồi xóa; hệ thống chỉ lưu vector số đã mã hóa.</p>' +
+    '<p>Trạng thái hiện tại: <strong>' + esc(statusText) + '</strong></p>' + (faceState.rejection_reason ? '<div class="err">Lý do từ chối: ' + esc(faceState.rejection_reason) + '</div>' : '') +
+    '<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;align-items:start"><div><video id="kioskVideo" muted playsinline style="width:100%;max-height:420px;background:#102938;border-radius:16px;object-fit:cover"></video><div id="kioskStatus" class="mut" style="margin-top:10px">Chưa mở camera.</div></div><div>' +
+    '<label style="display:flex;gap:8px;align-items:flex-start"><input id="kioskConsent" type="checkbox" style="width:auto;margin-top:5px"><span>Tôi đồng ý nội dung xử lý dữ liệu khuôn mặt như mô tả ở trên.</span></label>' +
+    '<div class="bar" style="margin-top:18px"><button class="btn" onclick="kioskStart(\'check-in\')">Check-in</button><button class="btn g" onclick="kioskStart(\'check-out\')">Check-out</button></div><button class="btn acc" onclick="kioskPunch()" style="width:100%;margin-top:8px">Xác minh & chấm công</button>' +
+    (captureAllowed ? '<button class="btn g" onclick="kioskStart(\'enroll\')" style="width:100%;margin-top:8px">Mở camera đăng ký</button><button class="btn g" onclick="kioskCaptureSample()" style="width:100%;margin-top:8px">Chụp mẫu (<span id="kioskSampleCount">0</span>/3–5)</button><button class="btn" onclick="kioskEnroll()" style="width:100%;margin-top:8px">Gửi hồ sơ chờ HR duyệt</button>' : '') +
+    (faceState.status === 'approved' ? '<button class="btn g" onclick="kioskRequestReEnroll(' + Number(faceState.employee_id) + ')" style="width:100%;margin-top:8px">Yêu cầu đăng ký lại</button>' : '') +
+    '</div></div></div>';
+  $('v').innerHTML = h;
+  if (mng()) { var pendingCount = reviewFaces.filter(function (face) { return face.status === 'pending' || face.status === 're_enroll_pending'; }).length; $('v').innerHTML += '<div class="card" style="margin-top:16px"><h2>Danh sách khuôn mặt <span class="tag t-wa">' + pendingCount + ' chờ duyệt</span></h2>' + (reviewFaces.length ? '<table><tr><th>Ảnh</th><th>Nhân viên</th><th>Phòng ban</th><th>Ngày gửi</th><th>Trạng thái</th><th></th></tr>' + reviewFaces.map(function (face) { var image = face.status === 'pending' || face.status === 're_enroll_pending' ? '<button class="btn g s" onclick="kioskReviewImage(' + face.employee_id + ')">Xem ảnh</button>' : '<span class="mut">Ảnh đã xóa</span>'; var actions = face.status === 'pending' ? '<button class="btn s" onclick="kioskDecision(' + face.employee_id + ',\'approved\')">Duyệt</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối</button>' : face.status === 're_enroll_pending' ? '<button class="btn g s" onclick="kioskReopen(' + face.employee_id + ')">Mở đăng ký lại</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối yêu cầu</button>' : '<span class="mut">—</span>'; return '<tr><td>' + image + '</td><td>' + esc(face.employee.code + ' · ' + face.employee.name) + '</td><td>' + esc(face.employee.department || '-') + '</td><td>' + esc(face.enrolled_at || '') + '</td><td>' + esc(faceStatusText(face.status)) + '</td><td>' + actions + '</td></tr>'; }).join('') + '</table>' : '<p class="empty">Chưa có hồ sơ khuôn mặt nào.</p>') + '</div>'; }
 }
