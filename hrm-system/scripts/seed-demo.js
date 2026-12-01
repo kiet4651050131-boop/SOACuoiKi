@@ -30,7 +30,22 @@ function dates(month) {
   });
 }
 
-function makeData() {
+function shiftMonth(month, offset) {
+  const [year, number] = month.split('-').map(Number);
+  const date = new Date(Date.UTC(year, number - 1 + offset, 1));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function recentMonths(asOf = new Date()) {
+  const current = `${asOf.getFullYear()}-${String(asOf.getMonth() + 1).padStart(2, '0')}`;
+  return [shiftMonth(current, -2), shiftMonth(current, -1), current];
+}
+
+function monthDate(month, day) {
+  return `${month}-${String(day).padStart(2, '0')}`;
+}
+
+function makeData(asOf = new Date()) {
   const departments = [{ id: 101, name: 'Kinh doanh' }, { id: 102, name: 'Kỹ thuật' }, { id: 103, name: 'Hành chính' }, { id: 104, name: 'Nhân sự' }, { id: 105, name: 'Tài chính - Kế toán' }];
   const positions = [{ id: 101, name: 'Nhân viên' }, { id: 102, name: 'Trưởng nhóm' }, { id: 103, name: 'Trưởng phòng' }];
   const employees = [];
@@ -47,7 +62,7 @@ function makeData() {
   users.push({ id: 9999, email: 'admin@hrm.local', name: 'Admin Demo', password_hash: bcrypt.hashSync('Demo12345!', 10), role: 'admin', must_change_password: 0, created_at: '2025-01-01T08:00:00.000Z' });
   const attendance = [];
   let attendanceId = 1;
-  const months = ['2026-09', '2026-10', '2026-11'];
+  const months = recentMonths(asOf);
   months.forEach((month, monthIndex) => dates(month).forEach(({ date, weekday }) => {
     if (weekday === 0 || weekday === 6) return;
     employees.forEach((employee, employeeIndex) => {
@@ -57,13 +72,13 @@ function makeData() {
     });
   }));
   const leaveRequests = [
-    { id: 10001, employee_id: 1001, type_id: 1, from_date: '2026-10-12', to_date: '2026-10-13', half: 0, days: 2, reason: 'Nghỉ phép demo', status: 'Đã duyệt', manager_note: '', decided_by: 'demo10@hrm.local', created_at: '2026-10-01T08:00:00.000Z' },
-    { id: 10002, employee_id: 1002, type_id: 1, from_date: '2026-11-05', to_date: '2026-11-05', half: 0, days: 1, reason: 'Nghỉ phép demo', status: 'Đã duyệt', manager_note: '', decided_by: 'demo10@hrm.local', created_at: '2026-11-01T08:00:00.000Z' },
-    { id: 10003, employee_id: 1003, type_id: 2, from_date: '2026-09-21', to_date: '2026-09-21', half: 0, days: 1, reason: 'Việc riêng demo', status: 'Chờ quản lý', manager_note: '', decided_by: '', created_at: '2026-09-15T08:00:00.000Z' },
+    { id: 10001, employee_id: 1001, type_id: 1, from_date: monthDate(months[1], 12), to_date: monthDate(months[1], 13), half: 0, days: 2, reason: 'Nghỉ phép demo', status: 'Đã duyệt', manager_note: '', decided_by: 'demo10@hrm.local', created_at: `${monthDate(months[1], 1)}T08:00:00.000Z` },
+    { id: 10002, employee_id: 1002, type_id: 1, from_date: monthDate(months[2], 5), to_date: monthDate(months[2], 5), half: 0, days: 1, reason: 'Nghỉ phép demo', status: 'Đã duyệt', manager_note: '', decided_by: 'demo10@hrm.local', created_at: `${monthDate(months[2], 1)}T08:00:00.000Z` },
+    { id: 10003, employee_id: 1003, type_id: 2, from_date: monthDate(months[0], 21), to_date: monthDate(months[0], 21), half: 0, days: 1, reason: 'Việc riêng demo', status: 'Chờ quản lý', manager_note: '', decided_by: '', created_at: `${monthDate(months[0], 15)}T08:00:00.000Z` },
   ];
-  const overtimeRequests = [{ id: 11001, employee_id: 1001, date: '2026-10-16', hours: 2, reason: 'Demo tăng ca', status: 'Đã duyệt', manager_note: '', decided_by: 'demo10@hrm.local', created_at: '2026-10-16T18:00:00.000Z' }];
+  const overtimeRequests = [{ id: 11001, employee_id: 1001, date: monthDate(months[1], 16), hours: 2, reason: 'Demo tăng ca', status: 'Đã duyệt', manager_note: '', decided_by: 'demo10@hrm.local', created_at: `${monthDate(months[1], 16)}T18:00:00.000Z` }];
   const salaries = employees.map((employee, index) => ({ employee_id: employee.id, base_salary: 9000000 + (index % 5) * 500000, allowance: 1000000, exempt_allowance: 500000, dependents: index % 4 === 0 ? 1 : 0, insured: 1, insured_salary: 9000000 + (index % 5) * 500000 }));
-  const periods = months.map((month, index) => ({ id: 1001 + index, month, status: 'Nháp', created_by: 'demo@hrm.local', created_at: '2026-01-01T08:00:00.000Z', locked_at: null }));
+  const periods = months.map((month, index) => ({ id: 1001 + index, month, status: 'Nháp', created_by: 'demo@hrm.local', created_at: `${month}-01T08:00:00.000Z`, locked_at: null }));
   return { departments, positions, employees, users, attendance, leaveRequests, overtimeRequests, salaries, periods };
 }
 
@@ -91,11 +106,11 @@ async function seedDemo() {
     const period = periods.find((item) => item.month === month);
     if (!period) continue;
     if (period.status === 'Nháp') await call('payroll', `/internal/v1/payroll/periods/${period.id}/calculate`, 'POST');
-    if (month === '2026-10' && period.status === 'Nháp') await call('payroll', `/internal/v1/payroll/periods/${period.id}/lock`, 'POST');
+    if (month === data.periods[1].month && period.status === 'Nháp') await call('payroll', `/internal/v1/payroll/periods/${period.id}/lock`, 'POST');
   }
   console.log('Hoàn tất dữ liệu demo. Tài khoản: demo01@hrm.local ... demo30@hrm.local | Mật khẩu: Demo12345!');
 }
 
 if (require.main === module) seedDemo().catch((error) => { console.error(error.message); process.exitCode = 1; });
 
-module.exports = { makeData, seedDemo };
+module.exports = { makeData, seedDemo, recentMonths, shiftMonth };

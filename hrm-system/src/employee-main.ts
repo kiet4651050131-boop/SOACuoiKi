@@ -2,13 +2,18 @@ import { NestFactory } from '@nestjs/core';
 import { EmployeeServiceModule } from './employee-service';
 
 export async function createEmployeeApp() {
-  return NestFactory.create(EmployeeServiceModule);
+  const app = await NestFactory.create(EmployeeServiceModule);
+  const { requestLoggingMiddleware } = require('../request-logging') as { requestLoggingMiddleware: (service: string) => Function };
+  app.use(requestLoggingMiddleware('employee'));
+  return app;
 }
 
 async function bootstrap() {
   if (process.env.HRM_LAUNCHER_MANAGED !== '1') require('dotenv').config();
-  if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.INTERNAL_SERVICE_TOKEN || '') < 32) {
-    throw new Error('INTERNAL_SERVICE_TOKEN must contain at least 32 bytes in production');
+  if (process.env.NODE_ENV === 'production'
+    && (process.env.INTERNAL_SERVICE_TOKEN === 'dev-only-internal-service-token'
+      || Buffer.byteLength(process.env.INTERNAL_SERVICE_TOKEN || '') < 32)) {
+    throw new Error('INTERNAL_SERVICE_TOKEN must be a non-default value with at least 32 bytes in production');
   }
   for (const key of [
     'DB_FILE', 'JWT_SECRET', 'APP_URL', 'CORE_PORT', 'CORE_HOST', 'CORE_SERVICE_URL',

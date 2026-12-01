@@ -2,8 +2,10 @@ import 'reflect-metadata';
 
 async function bootstrap() {
   if (process.env.HRM_LAUNCHER_MANAGED !== '1') require('dotenv').config();
-  if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.INTERNAL_SERVICE_TOKEN || '') < 32) {
-    throw new Error('INTERNAL_SERVICE_TOKEN must contain at least 32 bytes in production');
+  if (process.env.NODE_ENV === 'production'
+    && (process.env.INTERNAL_SERVICE_TOKEN === 'dev-only-internal-service-token'
+      || Buffer.byteLength(process.env.INTERNAL_SERVICE_TOKEN || '') < 32)) {
+    throw new Error('INTERNAL_SERVICE_TOKEN must be a non-default value with at least 32 bytes in production');
   }
   for (const key of [
     'DB_FILE', 'EMAIL_DB_FILE', 'JWT_SECRET', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE',

@@ -17,6 +17,7 @@ process.env.EMPLOYEE_SERVICE_TIMEOUT_MS = '200';
 process.env.ATTENDANCE_SERVICE_TIMEOUT_MS = '200';
 process.env.LEAVE_SERVICE_TIMEOUT_MS = '200';
 process.env.PAYROLL_SERVICE_TIMEOUT_MS = '200';
+require('./test-clock').installTestClock();
 for (const key of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'APP_URL']) {
   process.env[key] = '';
 }
@@ -38,6 +39,49 @@ const { createPayrollApp } = require('./dist/payroll-main');
 const { payrollPeriod, payrollPayslips, payrollAdjustments, payrollAdvances, payrollSalaries } = require('./payroll-client');
 const L = require('./lib');
 const { callConfigService } = require('./config-client');
+
+const shiftTestMonth = (month, offset) => {
+  const [year, number] = month.split('-').map(Number);
+  const date = new Date(Date.UTC(year, number - 1 + offset, 1));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+const currentTestMonth = L.curMonth();
+const testMonthDays = (month, excludedDay = 2) => {
+  const [year, number] = month.split('-').map(Number);
+  const last = new Date(year, number, 0).getDate();
+  return Array.from({ length: last }, (_, index) => index + 1)
+    .filter((day) => new Date(year, number - 1, day).getDay() % 6 && day !== excludedDay);
+};
+let testMonth = shiftTestMonth(currentTestMonth, -3);
+for (let offset = 3; offset <= 12 && testMonthDays(testMonth).length !== 21; offset += 1) {
+  testMonth = shiftTestMonth(currentTestMonth, -offset);
+}
+const testYear = Number(testMonth.slice(0, 4));
+const futureYear = new Date().getFullYear() + 1;
+const testDate = (day) => `${testMonth}-${String(day).padStart(2, '0')}`;
+const overtimeMonth = shiftTestMonth(testMonth, 1);
+const overtimeDate = (day) => `${overtimeMonth}-${String(day).padStart(2, '0')}`;
+const testWorkDate = (index) => testDate(testMonthDays(testMonth)[index]);
+const futureDate = (month, day) => `${futureYear}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+const futureBusinessDates = (month, count) => {
+  const dates = [];
+  for (let day = 1; day <= 31 && dates.length < count; day += 1) {
+    const date = new Date(futureYear, month - 1, day);
+    if (date.getMonth() === month - 1 && date.getDay() % 6) dates.push(futureDate(month, day));
+  }
+  return dates;
+};
+const futureWeekendDates = (month) => {
+  for (let day = 1; day <= 30; day += 1) {
+    const date = new Date(futureYear, month - 1, day);
+    if (date.getMonth() === month - 1 && date.getDay() === 6) return [futureDate(month, day), futureDate(month, day + 1)];
+  }
+  throw new Error('Không tìm được cuối tuần trong dữ liệu test');
+};
+const leavePair = futureBusinessDates(3, 2);
+const weekendPair = futureWeekendDates(3);
+const halfLeaveDate = futureBusinessDates(4, 1)[0];
+const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
 
 (async () => {
   const { db } = require('./db');
@@ -576,13 +620,13 @@ const { callConfigService } = require('./config-client');
   ok((await call('POST', '/attendance/check-out', null, U1)).s === 200, 'check-out');
   ok((await call('POST', '/attendance/check-out', null, U1)).s === 400, 'khong check-out 2 lan');
   ok((await call('PUT', '/attendance-mode', { mode: 'face_required' }, A)).s === 200, 'Admin tat che do khan cap');
-  ok((await call('PUT', '/attendance', { employee_id: mine[0].id, date: '2026-09-07', check_in: '09:00', reason: '' }, A)).s === 400, 'sua cong thieu ly do');
+  ok((await call('PUT', '/attendance', { employee_id: mine[0].id, date: testDate(7), check_in: '09:00', reason: '' }, A)).s === 400, 'sua cong thieu ly do');
   await callConfigService('/internal/v1/settings', { method: 'PUT', body: { attendance_mode: 'emergency', attendance_emergency_reason: 'test expiry', attendance_emergency_until: new Date(Date.now() - 1000).toISOString() } });
   const expiredMode = await call('GET', '/attendance-mode', null, A);
   ok(expiredMode.s === 200 && expiredMode.d.mode === 'face_required', 'het han tu dong ve face_required');
-  ok((await call('PUT', '/attendance', { employee_id: mine[0].id, date: '2026-09-07', check_in: '08:00' }, U1)).s === 403, 'nhan vien khong sua cong');
-  ok((await call('PUT', '/attendance', { employee_id: mine[0].id, date: '2026-09-07', check_in: '09:00', check_out: '08:00', reason: 'Sửa dữ liệu sai' }, A)).s === 400, 'gio ra truoc gio vao');
-  ok((await call('GET', '/attendance/month/' + add.d.id + '?month=2026-09', null, U1)).s === 404, 'khong xem cong nguoi khac');
+  ok((await call('PUT', '/attendance', { employee_id: mine[0].id, date: testDate(7), check_in: '08:00' }, U1)).s === 403, 'nhan vien khong sua cong');
+  ok((await call('PUT', '/attendance', { employee_id: mine[0].id, date: testDate(7), check_in: '09:00', check_out: '08:00', reason: 'Sửa dữ liệu sai' }, A)).s === 400, 'gio ra truoc gio vao');
+  ok((await call('GET', '/attendance/month/' + add.d.id + `?month=${testMonth}`, null, U1)).s === 404, 'khong xem cong nguoi khac');
   ok((await call('GET', '/attendance/month?month=2026-13', null, A)).s === 400, 'thang sai');
   const manualDate = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const manualRequest = await call('POST', '/attendance/manual-requests', { date: manualDate, check_in: '08:15', check_out: '17:05', reason: 'Camera Kiosk khong hoat dong' }, U1);
@@ -594,9 +638,9 @@ const { callConfigService } = require('./config-client');
   ok(manualRows.some((row) => row.source === 'manual-request'), 'yeu cau duyet ghi cong voi source rieng');
 
   // ===== Ngay le & cau hinh =====
-  ok((await call('POST', '/holidays', { date: '2026-09-02', name: 'Quoc khanh' }, U1)).s === 403, 'nhan vien khong them ngay le');
-  ok((await call('POST', '/holidays', { date: '2026-09-02', name: 'Quoc khanh' }, A)).s === 201, 'them ngay le');
-  ok((await call('POST', '/holidays', { date: '2026-09-02', name: 'Trung' }, A)).s === 409, 'trung ngay le');
+  ok((await call('POST', '/holidays', { date: testDate(2), name: 'Quoc khanh' }, U1)).s === 403, 'nhan vien khong them ngay le');
+  ok((await call('POST', '/holidays', { date: testDate(2), name: 'Quoc khanh' }, A)).s === 201, 'them ngay le');
+  ok((await call('POST', '/holidays', { date: testDate(2), name: 'Trung' }, A)).s === 409, 'trung ngay le');
   ok((await call('PUT', '/settings', { tax_brackets: '10:5;5:10;*:35' }, A)).s === 400, 'bieu thue sai thu tu');
   ok((await call('PUT', '/settings', { bhxh_rate: '150' }, A)).s === 400, 'ty le > 100');
   ok((await call('PUT', '/settings', { overtime_rate: '4' }, A)).s === 400, 'hệ số tăng ca ngoài phạm vi bị từ chối');
@@ -605,31 +649,31 @@ const { callConfigService } = require('./config-client');
   // ===== Nghi phep =====
   const types = (await call('GET', '/leave/types', null, U1)).d;
   const annual = types.find((t) => t.name === 'Phép năm').id;
-  const l1 = await call('POST', '/leave', { type_id: annual, from_date: '2027-03-01', to_date: '2027-03-02', reason: 'Viec rieng' }, U1);
+  const l1 = await call('POST', '/leave', { type_id: annual, from_date: leavePair[0], to_date: leavePair[1], reason: 'Viec rieng' }, U1);
   ok(l1.s === 201 && l1.d.status === 'Chờ quản lý' && l1.d.days === 2, 'don cua nhan vien vao buoc quan ly duyet');
-  ok((await call('POST', '/leave', { type_id: annual, from_date: '2027-03-02', to_date: '2027-03-03' }, U1)).s === 400, 'trung thoi gian');
-  ok((await call('POST', '/leave', { type_id: annual, from_date: '2027-03-06', to_date: '2027-03-07' }, U1)).s === 400, 'chi gom cuoi tuan');
-  ok((await call('POST', '/leave', { type_id: annual, from_date: '2027-05-03', to_date: '2027-05-28' }, U1)).s === 400, 'vuot so ngay phep');
-  ok((await call('POST', '/leave', { type_id: annual, from_date: '2027-12-30', to_date: '2028-01-04' }, U1)).s === 400, 'khong vat qua nam');
+  ok((await call('POST', '/leave', { type_id: annual, from_date: leavePair[1], to_date: leavePair[1] }, U1)).s === 400, 'trung thoi gian');
+  ok((await call('POST', '/leave', { type_id: annual, from_date: weekendPair[0], to_date: weekendPair[1] }, U1)).s === 400, 'chi gom cuoi tuan');
+  ok((await call('POST', '/leave', { type_id: annual, from_date: futureDate(5, 3), to_date: futureDate(5, 28) }, U1)).s === 400, 'vuot so ngay phep');
+  ok((await call('POST', '/leave', { type_id: annual, from_date: futureDate(12, 30), to_date: `${futureYear + 1}-01-04` }, U1)).s === 400, 'khong vat qua nam');
   ok((await call('PUT', `/leave/${l1.d.id}/decide`, { action: 'approve' }, U1)).s === 403, 'khong tu duyet don cua minh');
   ok((await call('GET', '/leave', null, U1)).d.length === 1, 'nhan vien chi thay don cua minh');
   const step1 = await call('PUT', `/leave/${l1.d.id}/decide`, { action: 'approve' }, U2);
   ok(step1.s === 200 && step1.d.status === 'Chờ HR', 'quan ly duyet -> cho HR');
   ok((await call('PUT', `/leave/${l1.d.id}/decide`, { action: 'approve' }, U2)).s === 403, 'quan ly khong duyet buoc HR');
   ok((await call('PUT', `/leave/${l1.d.id}/decide`, { action: 'approve' }, A)).d.status === 'Đã duyệt', 'HR duyet cuoi');
-  const bal = (await call('GET', '/leave/balance?year=2027', null, U1)).d;
+  const bal = (await call('GET', `/leave/balance?year=${futureYear}`, null, U1)).d;
   ok(bal.quota === 12 && bal.used === 2 && bal.remaining === 10, 'so du phep');
-  const l2 = await call('POST', '/leave', { type_id: annual, from_date: '2027-04-05', to_date: '2027-04-05', half: true }, U1);
+  const l2 = await call('POST', '/leave', { type_id: annual, from_date: halfLeaveDate, to_date: halfLeaveDate, half: true }, U1);
   ok(l2.d.days === 0.5, 'nghi nua ngay');
   ok((await call('PUT', `/leave/${l2.d.id}/cancel`, null, U1)).s === 200, 'huy don cho duyet');
   ok((await call('PUT', `/leave/${l2.d.id}/decide`, { action: 'approve' }, A)).s === 403, 'khong duyet don da huy');
-  const l3 = await call('POST', '/leave', { type_id: annual, from_date: '2027-06-01', to_date: '2027-06-01' }, U1);
+  const l3 = await call('POST', '/leave', { type_id: annual, from_date: rejectedLeaveDate, to_date: rejectedLeaveDate }, U1);
   ok((await call('PUT', `/leave/${l3.d.id}/decide`, { action: 'reject', note: 'Ban viec' }, U2)).d.status === 'Từ chối', 'tu choi don');
-  ok((await call('GET', '/leave/balance?year=2027', null, U1)).d.remaining === 10, 'don tu choi khong tru phep');
+  ok((await call('GET', `/leave/balance?year=${futureYear}`, null, U1)).d.remaining === 10, 'don tu choi khong tru phep');
 
   // ===== Luong: du lieu thang 9/2026 (21 cong chuan sau khi tru le 2/9) =====
   const days = []; // cac ngay lam viec thang 9/2026
-  for (let d = 1; d <= 30; d++) { const dt = new Date(2026, 8, d); if (dt.getDay() % 6 && d !== 2) days.push(`2026-09-${String(d).padStart(2, '0')}`); }
+  for (const d of testMonthDays(testMonth)) days.push(testDate(d));
   ok(days.length === 21, 'thang 9/2026 co 21 ngay cong');
   const anCode = mine[0].code;
   // An: nghi phep co luong ngay thu 3, vang ngay thu 4, di lam 19 ngay con lai
@@ -638,7 +682,7 @@ const { callConfigService } = require('./config-client');
   await call('PUT', `/leave/${lp.d.id}/decide`, { action: 'approve' }, A);
   const rows = days.filter((_, i) => i !== 2 && i !== 3).map((d) => `${anCode},${d},08:00,17:00`);
   days.forEach((d) => rows.push(`NV200,${d.split('-').reverse().join('/')},08:10:00,17:30:00`)); // Dung: du 21 ngay, dinh dang DD/MM/YYYY
-  rows.push('NV999,2026-09-01,08:00,17:00', 'NV200,2026-09-01,xx,17:00');
+  rows.push(`NV999,${testDate(1)},08:00,17:00`, `NV200,${testDate(1)},xx,17:00`);
   const impAtt = (await call('POST', '/attendance/import', { csv: 'ma,ngay,vao,ra\n' + rows.join('\n') }, A)).d;
   ok(impAtt.imported === 19 + 21 && impAtt.errors.length === 2, 'import cham cong bao loi tung dong');
   const empCsvResponse = await fetch(`${base}/employees/export`, { headers: { Authorization: 'Bearer ' + A } });
@@ -647,19 +691,19 @@ const { callConfigService } = require('./config-client');
   ok((await fetch(`${base}/employees/export`, { headers: { Authorization: 'Bearer ' + U1 } })).status === 403, 'nhân viên không xuất danh sách người khác');
   const managerCsv = await (await fetch(`${base}/employees/export`, { headers: { Authorization: 'Bearer ' + U2 } })).text();
   ok(managerCsv.includes(mine[0].code) && !managerCsv.includes('NV200'), 'CSV quản lý chỉ gồm nhân viên trong phạm vi phòng ban');
-  const attCsvResponse = await fetch(`${base}/attendance/export?month=2026-09`, { headers: { Authorization: 'Bearer ' + A } });
+  const attCsvResponse = await fetch(`${base}/attendance/export?month=${testMonth}`, { headers: { Authorization: 'Bearer ' + A } });
   const attCsv = await attCsvResponse.text();
-  ok(attCsvResponse.status === 200 && attCsv.includes('2026-09-01') && attCsv.includes('NV200'), 'xuất CSV chấm công theo tháng');
-  const sum = (await call('GET', `/attendance/month/${mine[0].id}?month=2026-09`, null, A)).d.summary;
+  ok(attCsvResponse.status === 200 && attCsv.includes(testDate(1)) && attCsv.includes('NV200'), 'xuất CSV chấm công theo tháng');
+  const sum = (await call('GET', `/attendance/month/${mine[0].id}?month=${testMonth}`, null, A)).d.summary;
   ok(sum.std_days === 21 && sum.present === 19 && sum.paid_leave === 1 && sum.absent === 1 && sum.late === 0, 'tong hop bang cong cua An');
-  const departmentAttendance = await call('GET', `/attendance/month?month=2026-09&department_id=${dept.id}`, null, U2);
+  const departmentAttendance = await call('GET', `/attendance/month?month=${testMonth}&department_id=${dept.id}`, null, U2);
   ok(departmentAttendance.s === 200 && departmentAttendance.d.length > 0 && departmentAttendance.d.every((row) => row.department === 'Ke toan'), 'lọc bảng công theo phòng ban mà vẫn giữ phạm vi quản lý');
-  ok((await call('GET', `/attendance/month?month=2026-09&department_id=99999`, null, A)).s === 400, 'phòng ban lọc bảng công không hợp lệ bị từ chối');
+  ok((await call('GET', `/attendance/month?month=${testMonth}&department_id=99999`, null, A)).s === 400, 'phòng ban lọc bảng công không hợp lệ bị từ chối');
   const dungId = (await call('GET', '/employees?q=NV200', null, A)).d[0].id;
-  ok((await call('GET', `/attendance/month/${dungId}?month=2026-09`, null, A)).d.summary.late === 0, 'Dung 08:10 khong tre');
-  const lockedLeave = await call('POST', '/leave', { type_id: annual, from_date: '2026-09-10', to_date: '2026-09-10', reason: 'Chờ duyệt' }, U1);
+  ok((await call('GET', `/attendance/month/${dungId}?month=${testMonth}`, null, A)).d.summary.late === 0, 'Dung 08:10 khong tre');
+  const lockedLeave = await call('POST', '/leave', { type_id: annual, from_date: testWorkDate(5), to_date: testWorkDate(5), reason: 'Chờ duyệt' }, U1);
   ok(lockedLeave.s === 201, 'tạo trước đơn nghỉ chờ duyệt');
-  const lockedOvertime = await call('POST', '/overtime', { date: '2026-09-11', hours: 2, reason: 'Chờ duyệt' }, U1);
+  const lockedOvertime = await call('POST', '/overtime', { date: testWorkDate(6), hours: 2, reason: 'Chờ duyệt' }, U1);
   ok(lockedOvertime.s === 201, 'tạo trước đề nghị tăng ca chờ duyệt');
 
   ok((await call('PUT', `/payroll/salary/${mine[0].id}`, { base_salary: 20000000 }, U1)).s === 403, 'nhan vien khong dat luong');
@@ -723,9 +767,37 @@ const { callConfigService } = require('./config-client');
     L.curMonth = savedCurMonth;
   }
 
-  const per = await call('POST', '/payroll/periods', { month: '2026-09' }, A);
-  ok(per.s === 201 && (await call('POST', '/payroll/periods', { month: '2026-09' }, A)).s === 409, 'tao ky luong, khong trung');
+  const per = await call('POST', '/payroll/periods', { month: testMonth }, A);
+  ok(per.s === 201 && (await call('POST', '/payroll/periods', { month: testMonth }, A)).s === 409, 'tao ky luong, khong trung');
   ok((await call('POST', `/payroll/periods/${per.d.id}/lock`, null, A)).s === 400, 'chua tinh thi khong chot');
+  const correlationId = 'test-payroll-correlation-id';
+  const correlationLogs = [];
+  const originalConsoleLog = console.log;
+  console.log = (...args) => {
+    for (const arg of args) {
+      if (typeof arg !== 'string') continue;
+      try {
+        const row = JSON.parse(arg);
+        if (row && row.request_id === correlationId) correlationLogs.push(row);
+      } catch { /* Nest logs are intentionally ignored. */ }
+    }
+    originalConsoleLog(...args);
+  };
+  let correlationResponse;
+  try {
+    correlationResponse = await fetch(`${base}/payroll/periods/${per.d.id}/calculate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${A}`, 'X-Request-Id': correlationId },
+    });
+    await correlationResponse.text();
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    console.log = originalConsoleLog;
+  }
+  ok(correlationResponse.headers.get('x-request-id') === correlationId, 'Gateway tra correlation ID ve client');
+  const correlationServices = new Set(correlationLogs.map((row) => row.service));
+  ok(['gateway', 'core', 'payroll', 'employee', 'attendance', 'leave'].every((service) => correlationServices.has(service)),
+    `correlation ID di qua cac service tinh luong: ${Array.from(correlationServices).join(',')}`);
   const calc = (await call('POST', `/payroll/periods/${per.d.id}/calculate`, null, A)).d;
   ok(calc.count === 2 && calc.skipped.length > 0, 'tinh luong 2 nguoi, bo qua nguoi chua dat luong');
   ok((await call('GET', '/payroll/periods', null, U1)).d.length === 0, 'ky nhap thi nhan vien chua thay');
@@ -736,12 +808,12 @@ const { callConfigService } = require('./config-client');
   // Dung: du cong, 40tr; BH 4.200.000; tinh thue 40-4,2-15,5 = 20,3tr -> 5% x 10tr + 10% x 10,3tr = 1.530.000
   ok(sDung.gross === 40000000 && sDung.taxable === 20300000 && sDung.tax === 1530000 && sDung.net === 34270000, 'phieu luong Dung (thue luy tien)');
   ok((await call('POST', `/payroll/periods/${per.d.id}/lock`, null, A)).s === 200, 'chot ky luong');
-  ok((await call('PUT', '/attendance', { employee_id: mine[0].id, date: '2026-09-07', check_in: '09:00', check_out: '17:00', reason: 'Bổ sung công' }, A)).s === 409, 'khóa sửa công thuộc kỳ đã chốt');
-  ok((await call('POST', '/attendance/import', { csv: `ma,ngay,vao,ra\n${anCode},2026-09-07,09:00,17:00` }, A)).d.errors.length === 1, 'khóa import công thuộc kỳ đã chốt');
-  ok((await call('POST', '/leave', { type_id: annual, from_date: '2026-09-14', to_date: '2026-09-14' }, U1)).s === 409, 'khóa tạo đơn nghỉ thuộc kỳ đã chốt');
+  ok((await call('PUT', '/attendance', { employee_id: mine[0].id, date: testDate(7), check_in: '09:00', check_out: '17:00', reason: 'Bổ sung công' }, A)).s === 409, 'khóa sửa công thuộc kỳ đã chốt');
+  ok((await call('POST', '/attendance/import', { csv: `ma,ngay,vao,ra\n${anCode},${testDate(7)},09:00,17:00` }, A)).d.errors.length === 1, 'khóa import công thuộc kỳ đã chốt');
+  ok((await call('POST', '/leave', { type_id: annual, from_date: testDate(14), to_date: testDate(14) }, U1)).s === 409, 'khóa tạo đơn nghỉ thuộc kỳ đã chốt');
   ok((await call('PUT', `/leave/${lockedLeave.d.id}/decide`, { action: 'approve' }, U2)).s === 409, 'khóa duyệt đơn nghỉ thuộc kỳ đã chốt');
   ok((await call('PUT', `/leave/${lockedLeave.d.id}/cancel`, null, U1)).s === 409, 'khóa hủy đơn nghỉ thuộc kỳ đã chốt');
-  ok((await call('POST', '/overtime', { date: '2026-09-14', hours: 2, reason: 'Tháng đã chốt' }, U1)).s === 409, 'khóa tạo tăng ca thuộc kỳ đã chốt');
+  ok((await call('POST', '/overtime', { date: testDate(14), hours: 2, reason: 'Tháng đã chốt' }, U1)).s === 409, 'khóa tạo tăng ca thuộc kỳ đã chốt');
   ok((await call('PUT', `/overtime/${lockedOvertime.d.id}/decide`, { action: 'approve' }, U2)).s === 409, 'khóa duyệt tăng ca thuộc kỳ đã chốt');
   ok((await call('PUT', `/overtime/${lockedOvertime.d.id}/cancel`, null, U1)).s === 409, 'khóa hủy tăng ca thuộc kỳ đã chốt');
   ok((await call('POST', `/payroll/periods/${per.d.id}/calculate`, null, A)).s === 400, 'ky da chot khong tinh lai');
@@ -751,11 +823,11 @@ const { callConfigService } = require('./config-client');
   ok(myP.length === 1 && myP[0].total_net === undefined, 'nhan vien thay ky da chot, khong thay tong quy luong');
   const mySlips = (await call('GET', `/payroll/periods/${per.d.id}/payslips`, null, U1)).d.payslips;
   ok(mySlips.length === 1 && mySlips[0].employee_code === anCode, 'nhan vien chi thay phieu cua minh');
-  const assistantAttendance = await call('POST', '/assistant/chat', { message: 'Tháng 2026-09 tôi làm bao nhiêu ngày?' }, U1);
-  ok(assistantAttendance.s === 200 && assistantAttendance.d.tool === 'get_my_attendance' && assistantAttendance.d.data.month === '2026-09', 'tro ly tra cuu cong cua toi');
-  const assistantLeave = await call('POST', '/assistant/chat', { message: 'Năm 2026 tôi còn bao nhiêu ngày phép?' }, U1);
-  ok(assistantLeave.s === 200 && assistantLeave.d.tool === 'get_my_leave_balance' && assistantLeave.d.data.year === 2026 && assistantLeave.d.data.remaining !== undefined, 'tro ly tra cuu phep cua toi');
-  const assistantPayslip = await call('POST', '/assistant/chat', { message: 'Giải thích phiếu lương tháng 2026-09 của tôi' }, U1);
+  const assistantAttendance = await call('POST', '/assistant/chat', { message: `Tháng ${testMonth} tôi làm bao nhiêu ngày?` }, U1);
+  ok(assistantAttendance.s === 200 && assistantAttendance.d.tool === 'get_my_attendance' && assistantAttendance.d.data.month === testMonth, 'tro ly tra cuu cong cua toi');
+  const assistantLeave = await call('POST', '/assistant/chat', { message: `Năm ${futureYear} tôi còn bao nhiêu ngày phép?` }, U1);
+  ok(assistantLeave.s === 200 && assistantLeave.d.tool === 'get_my_leave_balance' && assistantLeave.d.data.year === futureYear && assistantLeave.d.data.remaining !== undefined, 'tro ly tra cuu phep cua toi');
+  const assistantPayslip = await call('POST', '/assistant/chat', { message: `Giải thích phiếu lương tháng ${testMonth} của tôi` }, U1);
   ok(assistantPayslip.s === 200 && assistantPayslip.d.tool === 'explain_my_payslip' && assistantPayslip.d.data.payslip && assistantPayslip.d.data.estimate === false, 'tro ly giai thich phieu luong chinh thuc');
   const assistantEmployees = await call('POST', '/assistant/chat', { message: 'Hiện hệ thống có tổng bao nhiêu nhân viên?' }, A);
   ok(assistantEmployees.s === 200 && assistantEmployees.d.tool === 'get_employee_overview' && assistantEmployees.d.data.total === 5, 'tro ly tra cuu tong nhan vien');
@@ -765,10 +837,11 @@ const { callConfigService } = require('./config-client');
   ok(assistantPayrollEmployee.s === 403, 'prompt injection khong mo rong quyen luong');
   const assistantDepartments = await call('POST', '/assistant/chat', { message: 'Hiện tại hệ thống đang có bao nhiêu phòng ban?' }, U1);
   ok(assistantDepartments.s === 200 && assistantDepartments.d.tool === 'get_department_overview' && assistantDepartments.d.data.total === 4, 'tro ly tra cuu tong phong ban');
-  const assistantPayroll = await call('POST', '/assistant/chat', { message: 'Tổng lương của hệ thống tháng 2026-09 là bao nhiêu?' }, A);
-  ok(assistantPayroll.s === 200 && assistantPayroll.d.tool === 'get_payroll_overview' && assistantPayroll.d.data.month === '2026-09' && assistantPayroll.d.data.net === 53122381, 'tro ly tra tong quy luong');
+  const assistantPayroll = await call('POST', '/assistant/chat', { message: `Tổng lương của hệ thống tháng ${testMonth} là bao nhiêu?` }, A);
+  ok(assistantPayroll.s === 200 && assistantPayroll.d.tool === 'get_payroll_overview' && assistantPayroll.d.data.month === testMonth && assistantPayroll.d.data.net === 53122381, 'tro ly tra tong quy luong');
   const assistantPreviousPayroll = await call('POST', '/assistant/chat', { message: 'Tháng trước là bao nhiêu?', history: [{ message: assistantPayroll.d.message, tool: 'get_payroll_overview' }] }, A);
-  ok(assistantPreviousPayroll.s === 200 && assistantPreviousPayroll.d.tool === 'get_payroll_overview' && assistantPreviousPayroll.d.data.month === '2026-10', 'tro ly hieu thang truoc');
+  const expectedPreviousMonth = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; })();
+  ok(assistantPreviousPayroll.s === 200 && assistantPreviousPayroll.d.tool === 'get_payroll_overview' && assistantPreviousPayroll.d.data.month === expectedPreviousMonth, 'tro ly hieu thang truoc');
   const assistantGreeting = await call('POST', '/assistant/chat', { message: 'allo bạn' }, U1);
   ok(assistantGreeting.s === 200 && assistantGreeting.d.tool === 'small_talk' && assistantGreeting.d.message.includes('Chào bạn'), 'tro ly hoi dap chao hoi');
   ok((await call('POST', '/attendance/check-in', { kiosk: true, trust_score: 69 }, U1)).s === 400, 'kiosk tu choi trust score thap');
@@ -788,8 +861,8 @@ const { callConfigService } = require('./config-client');
   const wrongFace = await call('POST', '/kiosk/verify', { challenge_id: faceChallenge.d.challenge_id, nonce: faceChallenge.d.nonce, descriptor: [0, 1, ...Array(14).fill(0)] }, U1);
   ok(wrongFace.s === 200 && wrongFace.d.matched === false, 'kiosk tu choi vector nguoi la');
   ok((await call('POST', '/kiosk/verify', { challenge_id: faceChallenge.d.challenge_id, nonce: faceChallenge.d.nonce, descriptor: faceVector }, U1)).s === 400, 'kiosk tu choi nonce dung lai');
-  const alerts = await call('GET', '/alerts?month=2026-09', null, A);
-  ok(alerts.s === 200 && Array.isArray(alerts.d.alerts) && alerts.d.thresholds.overtime_hours === 40 && alerts.d.period.month === '2026-09', 'canh bao truoc khi chot luong');
+  const alerts = await call('GET', `/alerts?month=${testMonth}`, null, A);
+  ok(alerts.s === 200 && Array.isArray(alerts.d.alerts) && alerts.d.thresholds.overtime_hours === 40 && alerts.d.period.month === testMonth, 'canh bao truoc khi chot luong');
   ok(alerts.d.summary && alerts.d.summary.unresolved_critical !== undefined && alerts.d.can_lock !== undefined, 'canh bao phan biet critical voi warning');
   ok((await call('GET', `/payroll/periods/${per.d.id}/payslips`, null, U2)).d.payslips.length === 0, 'quan ly khong thay phieu nguoi khac');
   const csv = await fetch(`${base}/payroll/periods/${per.d.id}/export`, { headers: { Authorization: 'Bearer ' + A } });
@@ -852,15 +925,15 @@ const { callConfigService } = require('./config-client');
   ok(managerDashboard.d.pending_for_me === 1, 'dashboard quan ly dem don nghi cho duyet');
 
   // ===== Tăng ca, lịch sử, báo cáo, thông báo =====
-  ok((await call('POST', '/overtime', { date: '2026-10-05', hours: 2, reason: 'Chốt tiến độ' }, U1)).s === 201, 'nhân viên gửi đề nghị tăng ca');
+  ok((await call('POST', '/overtime', { date: overtimeDate(5), hours: 2, reason: 'Chốt tiến độ' }, U1)).s === 201, 'nhân viên gửi đề nghị tăng ca');
   const otList = (await call('GET', '/overtime', null, U1)).d;
   const ot = otList[0];
   ok(ot.status === 'Chờ quản lý' && ot.hours === 2, 'đề nghị tăng ca chờ quản lý');
-  ok((await call('POST', '/overtime', { date: '2026-10-06', hours: 13, reason: 'Quá giờ' }, U1)).s === 400, 'giới hạn giờ tăng ca');
+  ok((await call('POST', '/overtime', { date: overtimeDate(6), hours: 13, reason: 'Quá giờ' }, U1)).s === 400, 'giới hạn giờ tăng ca');
   ok((await call('PUT', `/overtime/${ot.id}/decide`, { action: 'approve' }, U1)).s === 403, 'không tự duyệt đề nghị tăng ca');
   ok((await call('PUT', `/overtime/${ot.id}/decide`, { action: 'approve' }, U2)).d.status === 'Chờ HR', 'quản lý chuyển tăng ca sang HR');
   ok((await call('PUT', `/overtime/${ot.id}/decide`, { action: 'approve' }, A)).d.status === 'Đã duyệt', 'HR xác nhận tăng ca');
-  const otPeriod = (await call('POST', '/payroll/periods', { month: '2026-10' }, A)).d;
+  const otPeriod = (await call('POST', '/payroll/periods', { month: overtimeMonth }, A)).d;
   await call('POST', `/payroll/periods/${otPeriod.id}/calculate`, null, A);
   const otSlips = (await call('GET', `/payroll/periods/${otPeriod.id}/payslips`, null, A)).d.payslips;
   const otSlip = otSlips.find((x) => x.employee_code === anCode);
@@ -871,10 +944,10 @@ const { callConfigService } = require('./config-client');
   const historyEmployee = (await call('GET', `/history?employee_id=${mine[0].id}`, null, U1)).d;
   ok(historyEmployee.length > 0 && historyEmployee.every((x) => x.entity !== 'salary'), 'nhân viên chỉ xem lịch sử hồ sơ, không xem lịch sử lương');
   ok((await call('GET', `/history?employee_id=${dungId}`, null, U1)).s === 404, 'không xem lịch sử nhân viên khác');
-  const report = (await call('GET', '/reports?month=2026-09', null, A)).d;
+  const report = (await call('GET', `/reports?month=${testMonth}`, null, A)).d;
   ok(report.headcount >= 4 && report.attendance.present >= 19 && report.payroll.length >= 1, 'báo cáo HR tổng hợp nhân sự, công và lương');
   ok((await call('GET', '/reports', null, U1)).s === 403, 'nhân viên không xem báo cáo HR');
-  const reportCsv = await (await fetch(`${base}/reports/export?month=2026-09`, { headers: { Authorization: 'Bearer ' + A } })).text();
+  const reportCsv = await (await fetch(`${base}/reports/export?month=${testMonth}`, { headers: { Authorization: 'Bearer ' + A } })).text();
   ok(reportCsv.includes('Báo cáo HR') && reportCsv.includes('Chấm công'), 'xuất CSV báo cáo');
   const userNotifications = (await call('GET', '/notifications', null, U1)).d;
   ok(userNotifications.unread > 0 && userNotifications.notifications.some((x) => x.title.includes('tăng ca')), 'nhận thông báo về đề nghị tăng ca');
@@ -959,19 +1032,21 @@ const { callConfigService } = require('./config-client');
       return messages.length >= count;
     };
     let expectedMessages = messages.length;
-    const emailLeave = await call('POST', '/leave', { type_id: annual, from_date: '2027-07-12', to_date: '2027-07-12' }, U1);
+    const emailLeaveDate = futureBusinessDates(7, 1)[0];
+    const emailLeave = await call('POST', '/leave', { type_id: annual, from_date: emailLeaveDate, to_date: emailLeaveDate }, U1);
     ok(emailLeave.s === 201 && await waitForMessages(++expectedMessages), 'email gui cho quan ly khi tao don nghi');
     ok((await call('PUT', `/leave/${emailLeave.d.id}/decide`, { action: 'approve' }, U2)).d.status === 'Chờ HR', 'quản lý chuyển đơn nghỉ tới HR');
     ok(await waitForMessages(++expectedMessages), 'email gui HR khi don nghi qua quan ly');
     ok((await call('PUT', `/leave/${emailLeave.d.id}/decide`, { action: 'approve' }, A)).d.status === 'Đã duyệt', 'HR duyet don nghi');
     ok(await waitForMessages(++expectedMessages), 'email ket qua don nghi gui cho nhan vien');
-    const emailOvertime = await call('POST', '/overtime', { date: '2027-08-03', hours: 2, reason: 'Kiểm thử email' }, U1);
+    const emailOvertimeDate = futureBusinessDates(8, 1)[0];
+    const emailOvertime = await call('POST', '/overtime', { date: emailOvertimeDate, hours: 2, reason: 'Kiểm thử email' }, U1);
     ok(emailOvertime.s === 201 && await waitForMessages(++expectedMessages), 'email gui cho quan ly khi tao don tang ca');
     ok((await call('PUT', `/overtime/${emailOvertime.d.id}/decide`, { action: 'approve' }, U2)).d.status === 'Chờ HR', 'quản lý chuyển tăng ca tới HR');
     ok(await waitForMessages(++expectedMessages), 'email gui HR khi tang ca qua quan ly');
     ok((await call('PUT', `/overtime/${emailOvertime.d.id}/decide`, { action: 'approve' }, A)).d.status === 'Đã duyệt', 'HR duyet tang ca');
     ok(await waitForMessages(++expectedMessages), 'email ket qua tang ca gui cho nhan vien');
-    const emailPeriod = (await call('POST', '/payroll/periods', { month: '2027-09' }, A)).d;
+    const emailPeriod = (await call('POST', '/payroll/periods', { month: `${futureYear}-09` }, A)).d;
     await call('POST', `/payroll/periods/${emailPeriod.id}/calculate`, null, A);
     const emailSlips = (await call('GET', `/payroll/periods/${emailPeriod.id}/payslips`, null, A)).d.payslips;
     ok(emailSlips.length > 0 && (await call('POST', `/payroll/periods/${emailPeriod.id}/lock`, null, A)).s === 200, 'chot ky luong de gui email phieu luong');

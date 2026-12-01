@@ -612,6 +612,8 @@ function dropLegacyEmployeeData(db: LegacyDb) {
 export async function createApp() {
   const app = await NestFactory.create(AppModule, { bodyParser: false });
   const server = app.getHttpAdapter().getInstance();
+  const { requestLoggingMiddleware } = require('../request-logging') as { requestLoggingMiddleware: (service: string) => Function };
+  server.use(requestLoggingMiddleware('core'));
 
   server.disable('x-powered-by');
   server.set('trust proxy', 'loopback');

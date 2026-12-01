@@ -11,8 +11,10 @@ export async function bootstrap() {
   ]) {
     delete process.env[key];
   }
-  if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.INTERNAL_SERVICE_TOKEN || '') < 32) {
-    throw new Error('INTERNAL_SERVICE_TOKEN must contain at least 32 bytes in production');
+  if (process.env.NODE_ENV === 'production'
+    && (process.env.INTERNAL_SERVICE_TOKEN === 'dev-only-internal-service-token'
+      || Buffer.byteLength(process.env.INTERNAL_SERVICE_TOKEN || '') < 32)) {
+    throw new Error('INTERNAL_SERVICE_TOKEN must be a non-default value with at least 32 bytes in production');
   }
 
   const { createApp } = require('./app') as typeof import('./app');

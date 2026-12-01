@@ -2,7 +2,10 @@ import { NestFactory } from '@nestjs/core';
 import { IdentityServiceModule } from './identity-service';
 
 export async function createIdentityApp() {
-  return NestFactory.create(IdentityServiceModule);
+  const app = await NestFactory.create(IdentityServiceModule);
+  const { requestLoggingMiddleware } = require('../request-logging') as { requestLoggingMiddleware: (service: string) => Function };
+  app.use(requestLoggingMiddleware('identity'));
+  return app;
 }
 
 async function bootstrap() {
@@ -10,8 +13,10 @@ async function bootstrap() {
   if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.JWT_SECRET || '') < 32) {
     throw new Error('JWT_SECRET must contain at least 32 bytes in production');
   }
-  if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.INTERNAL_SERVICE_TOKEN || '') < 32) {
-    throw new Error('INTERNAL_SERVICE_TOKEN must contain at least 32 bytes in production');
+  if (process.env.NODE_ENV === 'production'
+    && (process.env.INTERNAL_SERVICE_TOKEN === 'dev-only-internal-service-token'
+      || Buffer.byteLength(process.env.INTERNAL_SERVICE_TOKEN || '') < 32)) {
+    throw new Error('INTERNAL_SERVICE_TOKEN must be a non-default value with at least 32 bytes in production');
   }
   for (const key of [
     'DB_FILE', 'EMAIL_DB_FILE', 'CONFIG_DB_FILE', 'PORT', 'GATEWAY_HOST',

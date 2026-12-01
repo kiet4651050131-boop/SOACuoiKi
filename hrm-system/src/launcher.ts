@@ -50,8 +50,9 @@ async function run() {
   process.env.TZ = process.env.TZ || 'Asia/Ho_Chi_Minh';
   const internalToken = process.env.INTERNAL_SERVICE_TOKEN
     || (process.env.NODE_ENV === 'production' ? '' : 'dev-only-internal-service-token');
-  if (process.env.NODE_ENV === 'production' && Buffer.byteLength(internalToken) < 32) {
-    throw new Error('INTERNAL_SERVICE_TOKEN must contain at least 32 bytes in production');
+  if (process.env.NODE_ENV === 'production'
+    && (internalToken === 'dev-only-internal-service-token' || Buffer.byteLength(internalToken) < 32)) {
+    throw new Error('INTERNAL_SERVICE_TOKEN must be a non-default value with at least 32 bytes in production');
   }
   process.env.INTERNAL_SERVICE_TOKEN = internalToken;
   const emailPort = Number(process.env.EMAIL_PORT ?? 3200);
@@ -78,6 +79,16 @@ async function run() {
   const corePort = Number(process.env.CORE_PORT ?? 3100);
   const coreHost = process.env.CORE_HOST ?? '127.0.0.1';
   const coreUrl = process.env.CORE_SERVICE_URL ?? `http://${coreHost}:${corePort}`;
+  Object.assign(process.env, {
+    EMAIL_SERVICE_URL: emailUrl,
+    CONFIG_SERVICE_URL: configUrl,
+    IDENTITY_SERVICE_URL: identityUrl,
+    EMPLOYEE_SERVICE_URL: employeeUrl,
+    LEAVE_SERVICE_URL: leaveUrl,
+    ATTENDANCE_SERVICE_URL: attendanceUrl,
+    PAYROLL_SERVICE_URL: payrollUrl,
+    CORE_SERVICE_URL: coreUrl,
+  });
   const email = startNode('email-main.js', {
     ...withoutEnv(process.env, [
       'DB_FILE', 'JWT_SECRET', 'APP_URL', 'CORE_PORT', 'CORE_HOST', 'CORE_SERVICE_URL',
@@ -296,14 +307,79 @@ async function run() {
       ]),
       CORE_SERVICE_URL: coreUrl,
       IDENTITY_SERVICE_URL: identityUrl,
+      SERVICE_STATUS_URLS: JSON.stringify({ email: emailUrl, config: configUrl, identity: identityUrl, employee: employeeUrl, leave: leaveUrl, attendance: attendanceUrl, payroll: payrollUrl, core: coreUrl }),
       PORT: process.env.PORT ?? '3000',
     });
     gatewayExit = trackExit(gateway, 'API Gateway');
-    const exits = [emailExit, configExit, employeeExit, leaveExit, attendanceExit, payrollExit, identityExit, coreExit, gatewayExit];
-    const result = await Promise.race(exits);
+    const managed = [
+      { name: 'email', file: 'email-main.js', port: emailPort, host: emailHost, url: emailUrl, child: email },
+      { name: 'config', file: 'config-main.js', port: configPort, host: configHost, url: configUrl, child: config! },
+      { name: 'employee', file: 'employee-main.js', port: employeePort, host: employeeHost, url: employeeUrl, child: employee! },
+      { name: 'leave', file: 'leave-main.js', port: leavePort, host: leaveHost, url: leaveUrl, child: leave! },
+      { name: 'attendance', file: 'attendance-main.js', port: attendancePort, host: attendanceHost, url: attendanceUrl, child: attendance! },
+      { name: 'payroll', file: 'payroll-main.js', port: payrollPort, host: payrollHost, url: payrollUrl, child: payroll! },
+      { name: 'identity', file: 'identity-main.js', port: identityPort, host: identityHost, url: identityUrl, child: identity! },
+      { name: 'core', file: 'main.js', port: corePort, host: coreHost, url: coreUrl, child: core! },
+      { name: 'gateway', file: 'gateway-main.js', port: Number(process.env.PORT ?? 3000), host: process.env.GATEWAY_HOST ?? '127.0.0.1', url: `http://${process.env.GATEWAY_HOST ?? '127.0.0.1'}:${process.env.PORT ?? 3000}`, child: gateway! },
+    ];
+    const restartLimit = Math.max(1, Number(process.env.LAUNCHER_MAX_RESTARTS ?? 3));
+    const restartWindowMs = Math.max(1000, Number(process.env.LAUNCHER_RESTART_WINDOW_MS ?? 60000));
+    const healthIntervalMs = Math.max(500, Number(process.env.LAUNCHER_HEALTH_INTERVAL_MS ?? 2000));
+    const restarts = new Map<string, number[]>();
+    let shuttingDown = false;
+    const restartOne = async (service: typeof managed[number]) => {
+      const now = Date.now();
+      const attempts = (restarts.get(service.name) ?? []).filter((time) => now - time < restartWindowMs);
+      if (attempts.length >= restartLimit) {
+        console.error(JSON.stringify({ event: 'service_restart_limit', service: service.name, attempts: attempts.length }));
+        restarts.set(service.name, attempts);
+        return;
+      }
+      attempts.push(now);
+      restarts.set(service.name, attempts);
+      const waitMs = Math.min(5000, 250 * (2 ** (attempts.length - 1)));
+      await delay(waitMs);
+      if (shuttingDown) return;
+      const portKey = service.name === 'gateway' ? 'PORT' : `${service.name.toUpperCase()}_PORT`;
+      const hostKey = service.name === 'gateway' ? 'GATEWAY_HOST' : `${service.name.toUpperCase()}_HOST`;
+      const child = startNode(service.file, {
+        ...process.env,
+        [portKey]: String(service.port),
+        [hostKey]: service.host,
+        INTERNAL_SERVICE_TOKEN: internalToken,
+      });
+      service.child = child;
+      console.error(JSON.stringify({ event: 'service_restart', service: service.name, attempt: attempts.length, delay_ms: waitMs }));
+    };
+    const monitor = async () => {
+      while (!shuttingDown) {
+        for (const service of managed) {
+          if (service.child.exitCode !== null || service.child.signalCode) {
+            await restartOne(service);
+            continue;
+          }
+          try {
+            const response = await fetch(new URL('/health', service.url), { signal: AbortSignal.timeout(1000) });
+            if (!response.ok) await restartOne(service);
+          } catch {
+            if (service.child.exitCode !== null) await restartOne(service);
+          }
+        }
+        await delay(healthIntervalMs);
+      }
+    };
+    const monitorPromise = monitor();
+    await new Promise<void>((resolve) => {
+      const finish = () => { shuttingDown = true; resolve(); };
+      if (requestedExitCode !== undefined) finish();
+      else {
+        process.once('SIGINT', finish);
+        process.once('SIGTERM', finish);
+      }
+    });
+    await monitorPromise;
     stop('SIGTERM');
-    await Promise.all(exits);
-    process.exitCode = requestedExitCode ?? (result.code === 0 ? 1 : result.code ?? 1);
+    process.exitCode = requestedExitCode ?? 0;
   } finally {
     process.removeListener('SIGINT', onSignal);
     process.removeListener('SIGTERM', onSignal);

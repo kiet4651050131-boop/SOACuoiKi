@@ -1,3 +1,6 @@
+const { randomUUID } = require('node:crypto');
+const { requestId } = require('./request-context');
+
 class ServiceUnavailableError extends Error {
   constructor(message, cause) {
     super(message, { cause });
@@ -38,6 +41,7 @@ async function callService(path, options = {}) {
         headers: {
           ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
           'X-Internal-Service-Token': token,
+          'X-Request-Id': options.requestId || requestId() || randomUUID(),
         },
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
         signal: AbortSignal.timeout(timeoutMs),

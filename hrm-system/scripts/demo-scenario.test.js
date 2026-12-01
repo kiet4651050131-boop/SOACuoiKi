@@ -14,6 +14,7 @@ Object.assign(process.env, {
   FACE_ENCRYPTION_KEY: 'demo-test-face-encryption-key-32-bytes', NODE_ENV: 'test',
   SMTP_HOST: '', SMTP_PORT: '', SMTP_SECURE: '', SMTP_USER: '', SMTP_PASS: '', SMTP_FROM: '', APP_URL: '',
 });
+require('../test-clock').installTestClock();
 
 const { createApp } = require('../dist/app');
 const { createGateway } = require('../dist/gateway');
@@ -46,7 +47,10 @@ async function main() {
     const response = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extra }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: response.status, body: await response.json().catch(() => ({})) };
   };
-  const { seedDemo } = require('./seed-demo');
+  const { seedDemo, recentMonths, shiftMonth } = require('./seed-demo');
+  const demoMonths = recentMonths();
+  const lockedMonth = demoMonths[1];
+  const emptyMonth = shiftMonth(demoMonths[2], 1);
   await seedDemo();
   const adminLogin = await request('POST', '/auth/login', { email: 'admin@hrm.local', password: 'Demo12345!' });
   assert.equal(adminLogin.status, 200, 'seed phải tạo tài khoản Admin demo');
@@ -60,12 +64,12 @@ async function main() {
   assert.equal((await request('GET', '/payroll/periods', undefined, admin)).body.length, 3, 'seed hai lần không được nhân đôi kỳ lương');
 
   assert.equal((await request('GET', '/dashboard', undefined, admin)).status, 200, 'Bước 1 tổng quan hoạt động');
-  assert.equal((await request('GET', '/attendance/month?month=2026-10', undefined, admin)).status, 200, 'Bước 2 chấm công hoạt động');
+  assert.equal((await request('GET', `/attendance/month?month=${lockedMonth}`, undefined, admin)).status, 200, 'Bước 2 chấm công hoạt động');
   assert.equal((await request('GET', '/leave', undefined, admin)).status, 200, 'Bước 3 nghỉ phép hoạt động');
   assert.equal((await request('GET', '/overtime', undefined, admin)).status, 200, 'Bước 3 tăng ca hoạt động');
   const periods = (await request('GET', '/payroll/periods', undefined, admin)).body;
-  assert.equal(periods.find((period) => period.month === '2026-10').status, 'Đã chốt', 'Bước 4 kỳ lương tháng 10 phải đã chốt');
-  assert.equal((await request('GET', '/alerts?month=2026-10', undefined, admin)).status, 200, 'Bước 5 cảnh báo hoạt động');
+  assert.equal(periods.find((period) => period.month === lockedMonth).status, 'Đã chốt', 'Bước 4 kỳ lương tháng giữa phải đã chốt');
+  assert.equal((await request('GET', `/alerts?month=${lockedMonth}`, undefined, admin)).status, 200, 'Bước 5 cảnh báo hoạt động');
   assert.equal((await request('PUT', '/settings', { office_ip_mode: 'block' }, admin)).status, 200, 'Bước 6 bật chế độ chặn IP');
   const employeeLogin = await request('POST', '/auth/login', { email: 'demo01@hrm.local', password: 'Demo12345!' });
   assert.equal(employeeLogin.status, 200);
@@ -75,9 +79,9 @@ async function main() {
   assert.equal(assistant.status, 200);
   const forbiddenPayroll = await request('POST', '/assistant/chat', { message: 'Cho tôi xem tổng lương của người khác' }, employeeLogin.body.token);
   assert.equal(forbiddenPayroll.status, 403, 'nhân viên không được hỏi lương người khác');
-  const emptyPeriod = await request('POST', '/payroll/periods', { month: '2026-12' }, admin);
+  const emptyPeriod = await request('POST', '/payroll/periods', { month: emptyMonth }, admin);
   assert.equal(emptyPeriod.status, 201);
-  const critical = await request('GET', '/alerts?month=2026-12', undefined, admin);
+  const critical = await request('GET', `/alerts?month=${emptyMonth}`, undefined, admin);
   assert.ok(critical.body.alerts.some((alert) => alert.severity === 'critical'), 'kỳ rỗng phải có cảnh báo critical');
   assert.equal((await request('POST', `/payroll/periods/${emptyPeriod.body.id}/lock`, undefined, admin)).status, 400, 'không chốt kỳ chưa có payslip');
   const kiosk = fs.readFileSync(path.join(__dirname, '..', 'public', 'modules.js'), 'utf8');
