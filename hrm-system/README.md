@@ -50,13 +50,13 @@ npm test                    # chạy bộ kiểm thử API
 
 Trong môi trường production, đặt `INTERNAL_SERVICE_TOKEN` thành chuỗi ngẫu nhiên dài; không dùng token mặc định dành cho development. Các lệnh `npm run start:core`, `npm run start:gateway`, `npm run start:email`, `npm run start:config`, `npm run start:identity`, `npm run start:employee`, `npm run start:leave`, `npm run start:attendance` và `npm run start:payroll` khởi chạy từng process riêng. Nếu chạy Core riêng, phải khởi động Identity, Email/Notification, Config, Employee, Leave, Attendance và Payroll Service trước.
 
-Kiosk khuôn mặt bắt buộc có `FACE_ENCRYPTION_KEY` dài ít nhất 32 ký tự trong `.env`; hệ thống không có khóa mặc định. Có thể tạo khóa ngẫu nhiên bằng Node.js:
+Kiosk chuyển 3 ảnh JPEG lên Core API; Core lấy danh tính từ phiên đăng nhập và gọi Face Service riêng để tự trích xuất embedding, so khớp 1:1, kiểm tra ảnh đăng ký trùng và lưu mẫu đã mã hóa. HR/Admin vẫn duyệt hồ sơ. Không gửi embedding từ trình duyệt và không trả điểm similarity cho client. Kiểm tra IP hiện hữu tại Attendance được giữ nguyên. Liveness chưa thuộc cutover này.
 
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
-```
+Face Service cần `FACE_SERVICE_ENCRYPTION_KEY` là 64 ký tự hex (32 byte) và `INTERNAL_SERVICE_TOKEN` dài ít nhất 32 byte; giữ chúng trong `.env`/secret manager, không commit giá trị thật.
 
-Chỉ lưu khóa trong `.env`/secret manager của môi trường chạy, không ghi vào mã nguồn, không đưa vào `.env.example` có giá trị thật và không commit lên Git. Nếu thiếu khóa, thao tác mã hóa/giải mã descriptor sẽ báo lỗi cấu hình rõ ràng.
+### Face Service — web cutover
+
+`face-service/` is a separate Python/FastAPI service. Set `FACE_SERVICE_URL`, `FACE_SERVICE_TIMEOUT_MS`, and a shared `INTERNAL_SERVICE_TOKEN`; provision an InsightFace ONNX model pack locally as described in [face-service/README.md](./face-service/README.md). The web client sends exactly three JPEG frames; Core supplies the authenticated user and employee IDs. Enroll and verification happen server-side, HR/Admin approval remains required, and Attendance accepts only a short-lived single-use proof issued after a successful verification. Active liveness, early office-IP checking at challenge creation, and device binding remain future work.
 
 Employee Service (`EMPLOYEE_PORT`, mặc định 3002) đã sở hữu dữ liệu nhân viên/tổ chức/lịch sử trong `employee.db`; các route và caller đã chuyển sang API.
 

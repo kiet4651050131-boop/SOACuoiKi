@@ -1,0 +1,42 @@
+Applied providers: ['CPUExecutionProvider'], with options: {'CPUExecutionProvider': {}}
+find model: C:\Users\ASUS\Downloads\thayKhoaFinal\hrm-system\face-service\models\buffalo_l\det_10g.onnx detection [1, 3, '?', '?'] 127.5 128.0
+Applied providers: ['CPUExecutionProvider'], with options: {'CPUExecutionProvider': {}}
+find model: C:\Users\ASUS\Downloads\thayKhoaFinal\hrm-system\face-service\models\buffalo_l\w600k_r50.onnx recognition ['None', 3, 112, 112] 127.5 127.5
+set det-size: (640, 640)
+pair_type,person_a,image_a,person_b,image_b,cosine_similarity
+same,friend1,other1.jpg,friend1,other2.jpg,0.6572481989860535
+same,friend1,other1.jpg,friend1,other3.jpg,0.6428322792053223
+same,friend1,other2.jpg,friend1,other3.jpg,0.6105523109436035
+same,me,check1.jpg,me,check2.jpg,0.8231174945831299
+same,me,check1.jpg,me,check3.jpg,0.7918824553489685
+same,me,check1.jpg,me,me1.jpg,0.9078899025917053
+same,me,check1.jpg,me,me2.jpg,0.772573709487915
+same,me,check1.jpg,me,me3.jpg,0.8591490983963013
+same,me,check2.jpg,me,check3.jpg,0.7739450335502625
+same,me,check2.jpg,me,me1.jpg,0.8619344234466553
+same,me,check2.jpg,me,me2.jpg,0.8926800489425659
+same,me,check2.jpg,me,me3.jpg,0.7805944681167603
+same,me,check3.jpg,me,me1.jpg,0.8036261200904846
+same,me,check3.jpg,me,me2.jpg,0.7374754548072815
+same,me,check3.jpg,me,me3.jpg,0.8857779502868652
+same,me,me1.jpg,me,me2.jpg,0.8309129476547241
+same,me,me1.jpg,me,me3.jpg,0.8469064235687256
+same,me,me2.jpg,me,me3.jpg,0.7539916634559631
+different,friend1,other1.jpg,me,check1.jpg,0.1438208818435669
+different,friend1,other1.jpg,me,check2.jpg,0.1290905922651291
+different,friend1,other1.jpg,me,check3.jpg,0.14351342618465424
+different,friend1,other1.jpg,me,me1.jpg,0.16096608340740204
+different,friend1,other1.jpg,me,me2.jpg,0.11006999760866165
+different,friend1,other1.jpg,me,me3.jpg,0.13674767315387726
+different,friend1,other2.jpg,me,check1.jpg,0.05011378973722458
+different,friend1,other2.jpg,me,check2.jpg,0.07417434453964233
+different,friend1,other2.jpg,me,check3.jpg,0.09347589313983917
+different,friend1,other2.jpg,me,me1.jpg,0.08494950085878372
+different,friend1,other2.jpg,me,me2.jpg,0.047029562294483185
+different,friend1,other2.jpg,me,me3.jpg,0.07816821336746216
+different,friend1,other3.jpg,me,check1.jpg,0.16673828661441803
+different,friend1,other3.jpg,me,check2.jpg,0.15551941096782684
+different,friend1,other3.jpg,me,check3.jpg,0.1392337828874588
+different,friend1,other3.jpg,me,me1.jpg,0.1702946275472641
+different,friend1,other3.jpg,me,me2.jpg,0.14917825162410736
+different,friend1,other3.jpg,me,me3.jpg,0.14906342327594757

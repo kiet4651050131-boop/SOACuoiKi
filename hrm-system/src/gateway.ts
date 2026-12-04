@@ -304,6 +304,7 @@ export function createGateway(options: GatewayOptions = {}) {
     });
   });
 
+  app.use(['/vendor/human', '/models'], (_req, res) => res.status(404).json({ error: 'Không tìm thấy tài nguyên' }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Không tìm thấy API' }));
   app.use(express.static(options.publicDir ?? path.join(__dirname, '..', 'public')));
   return app;

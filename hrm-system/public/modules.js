@@ -7,7 +7,8 @@ var dmy = function (s) { return s ? s.slice(8) + '/' + s.slice(5, 7) : ''; };
 var attM = thisMonth(), attEmp = null, attQ = '', attDept = '', attPage = 1, lvS = '', leaveQ = '', leaveMonth = '', leaveDept = '', leavePage = 1,
   otQ = '', otMonth = '', otDept = '', otPage = 1, empPage = 1, payTab = 'periods', payOpen = null, payMonth = '', slips = [];
 
-var kioskStream = null, kioskTimer = null, kioskReady = false, kioskActionName = '', kioskTrustScore = 0, kioskDescriptor = null, kioskFaceBox = null;
+var kioskStream = null, kioskReady = false, kioskCapturingFrames = false, kioskActionName = '', kioskSession = 0;
+var kioskEnrollFrames = [];
 function resetViews() { attEmp = null; payOpen = null; kioskStop(); }
 function kpi(label, val, sub, icon) { return '<div class="kpi"><span class="ki">' + ico(icon || 'doc') + '</span><div class="v">' + val + '</div><small>' + label + '</small>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; }
 function doughnutChart(data,total){
@@ -150,97 +151,92 @@ async function vAtt() {
   $('v').innerHTML = h;
 }
 
-/* ================= KIOSK OFFLINE ================= */
+/* ================= KIOSK FACE RECOGNITION ================= */
 function kioskStop() {
-  if (kioskTimer) { clearInterval(kioskTimer); kioskTimer = null; }
+  kioskSession += 1;
   if (kioskStream) { kioskStream.getTracks().forEach(function (track) { track.stop(); }); kioskStream = null; }
-  kioskReady = false; kioskActionName = ''; kioskTrustScore = 0; kioskDescriptor = null; kioskFaceBox = null;
+  kioskReady = false; kioskCapturingFrames = false; kioskActionName = '';
 }
 function kioskSetStatus(text, ok) {
   var node = $('kioskStatus'); if (node) { node.textContent = text; node.className = ok ? 'okm' : 'mut'; }
-}
-function kioskMakeDescriptor(video, box) {
-  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
-  var canvas = document.createElement('canvas'), size = 16;
-  canvas.width = size; canvas.height = size;
-  var ctx = canvas.getContext('2d', { willReadFrequently: true });
-  var x = Math.max(0, Number(box.x || 0)), y = Math.max(0, Number(box.y || 0));
-  var w = Math.min(video.videoWidth - x, Number(box.width || video.videoWidth)), h = Math.min(video.videoHeight - y, Number(box.height || video.videoHeight));
-  if (w <= 0 || h <= 0) return null;
-  ctx.drawImage(video, x, y, w, h, 0, 0, size, size);
-  var pixels = ctx.getImageData(0, 0, size, size).data, values = [];
-  for (var i = 0; i < pixels.length; i += 4) values.push((pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114) / 255);
-  var norm = Math.sqrt(values.reduce(function (sum, value) { return sum + value * value; }, 0));
-  if (norm < 0.000001) return null;
-  return values.map(function (value) { return value / norm; });
 }
 async function kioskStart(action) {
   var consent = $('kioskConsent');
   if (!consent || !consent.checked) { toast('Bạn cần đồng ý xử lý hình ảnh trong phiên hiện tại','error'); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { kioskSetStatus('Trình duyệt không cho phép truy cập camera. Hãy dùng HTTPS hoặc localhost.', false); return; }
   try {
-    kioskActionName = action; kioskSetStatus('Đang mở camera...', false);
-    kioskStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
-    var video = $('kioskVideo'); video.srcObject = kioskStream; await video.play();
-    var detector = window.FaceDetector ? new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 }) : null;
-    var firstX = null, moved = false, started = Date.now();
-    kioskTimer = setInterval(async function () {
-      try {
-        var box;
-        if (detector) {
-          var faces = await detector.detect(video);
-          if (faces.length !== 1) { kioskSetStatus(faces.length ? 'Chỉ được có một khuôn mặt trước camera.' : 'Chưa thấy khuôn mặt.', false); return; }
-          box = faces[0].boundingBox || { x: 0, y: 0, width: video.videoWidth, height: video.videoHeight };
-        } else {
-          // Fallback chỉ giúp mở camera trên Firefox/Safari/trình duyệt không có FaceDetector.
-          // Đây không phải nhận diện khuôn mặt AI; model thật sẽ thay thế ở bước nâng cấp sau.
-          box = { x: 0, y: 0, width: video.videoWidth, height: video.videoHeight };
-        }
-        kioskFaceBox = box;
-        var x = box.x || 0;
-        if (firstX === null) firstX = x;
-        if (Math.abs(x - firstX) > 12) moved = true;
-        var readyAfter = detector ? (moved && Date.now() - started > 1800) : Date.now() - started > 1200;
-        if (readyAfter) {
-          kioskDescriptor = kioskMakeDescriptor(video, box); kioskTrustScore = kioskDescriptor ? (detector ? 90 : 75) : 0; kioskReady = Boolean(kioskDescriptor);
-          kioskSetStatus(kioskReady ? (detector ? 'Đã kiểm tra khuôn mặt và chuyển động. Hãy đăng ký hoặc xác minh.' : 'Đã mở camera ở chế độ tương thích. Đây là prototype, chưa phải nhận diện AI thật.') : 'Không tạo được descriptor khuôn mặt.', kioskReady); clearInterval(kioskTimer); kioskTimer = null;
-          if (kioskReady && kioskActionName === 'enroll') kioskEnroll();
-        } else kioskSetStatus(detector ? 'Hãy nghiêng đầu nhẹ sang trái/phải để kiểm tra chuyển động...' : 'Đang đọc hình ảnh từ camera...', false);
-      } catch (e) { kioskSetStatus('Không đọc được camera: ' + e.message, false); }
-    }, 350);
-  } catch (e) { kioskSetStatus('Không thể mở camera: ' + e.message, false); kioskStop(); }
+    kioskStop(); kioskActionName = action;
+    if (action === 'enroll') {
+      kioskEnrollFrames = [];
+      var counter = $('kioskSampleCount'); if (counter) counter.textContent = '0';
+    }
+    var session = kioskSession;
+    var stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    if (session !== kioskSession) { stream.getTracks().forEach(function (track) { track.stop(); }); return; }
+    kioskStream = stream;
+    var video = $('kioskVideo');
+    video.srcObject = kioskStream;
+    await video.play();
+    if (session !== kioskSession) return;
+    kioskReady = true;
+    kioskSetStatus(action === 'enroll'
+      ? 'Camera sẵn sàng. Chụp đúng 3 ảnh JPEG để gửi HR duyệt.'
+      : 'Camera sẵn sàng. Máy chủ sẽ xác minh 3 ảnh JPEG khi bạn tiếp tục.', true);
+  } catch (e) {
+    if (session === kioskSession) {
+      kioskStop();
+      kioskSetStatus('Không thể khởi động camera: ' + e.message, false);
+    }
+  }
+}
+function kioskCaptureJpeg(video) {
+  if (!video || !video.videoWidth || !video.videoHeight) throw new Error('Camera chưa sẵn sàng.');
+  var scale = Math.min(1, 640 / video.videoWidth, 480 / video.videoHeight);
+  var canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+  canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+  var context = canvas.getContext('2d');
+  if (!context) throw new Error('Không thể xử lý ảnh camera.');
+  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  var quality = .78, frame = canvas.toDataURL('image/jpeg', quality);
+  while (frame.length > 390000 && quality > .42) {
+    quality -= .08;
+    frame = canvas.toDataURL('image/jpeg', quality);
+  }
+  if (frame.length > 410000) throw new Error('Ảnh camera quá lớn. Hãy thử lại.');
+  return frame;
+}
+async function kioskCaptureThreeFrames() {
+  var video = $('kioskVideo'), frames = [];
+  for (var index = 0; index < 3; index += 1) {
+    frames.push(kioskCaptureJpeg(video));
+    if (index < 2) await new Promise(function (resolve) { setTimeout(resolve, 300); });
+  }
+  return frames;
 }
 async function kioskPunch() {
-  if (!Array.isArray(kioskDescriptor) || !kioskDescriptor.length || kioskDescriptor.every(function (value) { return !Number(value); })) { toast('Hãy nhìn rõ vào camera và chờ trạng thái xác nhận khuôn mặt trước khi chấm công.', 'error'); return; }
-  if (!kioskReady) { toast('Hãy hoàn tất kiểm tra camera trước','error'); return; }
+  if (!['check-in', 'check-out'].includes(kioskActionName)) { toast('Hãy chọn check-in hoặc check-out trước.', 'error'); return; }
+  if (!kioskReady) { toast('Hãy mở camera trước khi xác minh.', 'error'); return; }
+  var session = kioskSession;
   try {
     var challenge = await api('/kiosk/challenge', 'POST', { action: kioskActionName });
-    var verified = await api('/kiosk/verify', 'POST', { challenge_id: challenge.challenge_id, nonce: challenge.nonce, descriptor: kioskDescriptor, action: kioskActionName });
-    if (!verified.matched) throw new Error('Khuôn mặt chưa khớp với hồ sơ đã duyệt');
-    await api('/attendance/' + kioskActionName, 'POST', { kiosk: true, trust_score: verified.trust_score, kiosk_proof: verified.kiosk_proof }); toast(kioskActionName === 'check-in' ? 'Đã kiosk check-in' : 'Đã kiosk check-out','success'); kioskStop(); render();
+    if (session !== kioskSession) return;
+    kioskSetStatus('Đang chụp và gửi 3 ảnh JPEG để máy chủ xác minh...', false);
+    var frames = await kioskCaptureThreeFrames();
+    if (session !== kioskSession) return;
+    var verified = await api('/kiosk/verify', 'POST', {
+      challenge_id: challenge.challenge_id,
+      nonce: challenge.nonce,
+      action: kioskActionName,
+      frames: frames,
+    });
+    if (session !== kioskSession) return;
+    if (!verified.matched) throw new Error('Khuôn mặt chưa khớp với hồ sơ đã duyệt.');
+    if (session !== kioskSession) return;
+    await api('/attendance/' + kioskActionName, 'POST', { kiosk: true, kiosk_proof: verified.kiosk_proof });
+    toast(kioskActionName === 'check-in' ? 'Đã kiosk check-in' : 'Đã kiosk check-out','success'); kioskStop(); render();
   }
   catch (e) { fail(e); }
-}
-async function kioskEnroll() {
-  if (Array.isArray(kioskDescriptor) && kioskDescriptor.length && kioskDescriptor.every(function (value) { return !Number(value); })) { toast('Không đọc được hình ảnh camera. Hãy nhìn rõ vào camera và thử lại.', 'error'); kioskDescriptor = null; kioskReady = false; return; }
-  var consent = $('kioskConsent');
-  if (!consent || !consent.checked) { toast('Bạn cần đồng ý xử lý hình ảnh trong phiên hiện tại','error'); return; }
-  if (!kioskReady || !kioskDescriptor) { kioskStart('enroll'); return; }
-  try { var result = await api('/kiosk/enroll', 'POST', { consent: true, descriptor: kioskDescriptor }); toast(result.status === 'approved' ? 'Đã cập nhật khuôn mặt' : 'Đã gửi khuôn mặt chờ HR duyệt', 'success'); kioskStop(); render(); } catch (e) { fail(e); }
-}
-async function kioskDecision(employeeId, status) {
-  try { await api('/kiosk/faces/' + employeeId, 'PUT', { status: status }); toast(status === 'approved' ? 'Đã duyệt khuôn mặt' : 'Đã từ chối khuôn mặt', 'success'); render(); } catch (e) { fail(e); }
-}
-async function vKiosk() {
-  kioskStop();
-  var faceState = await api('/kiosk/face').catch(function () { return null; });
-  var faceLabel = faceState && faceState.enrolled ? (faceState.status === 'approved' ? 'Đã được duyệt' : faceState.status === 'rejected' ? 'Bị từ chối' : 'Đang chờ HR duyệt') : 'Chưa đăng ký';
-  var reviewFaces = mng() ? await api('/kiosk/faces').catch(function () { return []; }) : [];
-  var reviewEmployees = mng() ? await api('/employees').catch(function () { return []; }) : [];
-  var reviewById = new Map(reviewEmployees.map(function (employee) { return [Number(employee.id), employee]; }));
-  $('v').innerHTML = '<div class="card"><h2>Kiosk chấm công khuôn mặt</h2><p class="mut">Descriptor được tạo trong trình duyệt từ vùng khuôn mặt, không lưu ảnh. Khuôn mặt phải được đăng ký và HR/Admin duyệt trước khi chấm công.</p>' +
-    '<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;align-items:start"><div><video id="kioskVideo" muted playsinline style="width:100%;max-height:420px;background:#102938;border-radius:16px;object-fit:cover"></video><div id="kioskStatus" class="mut" style="margin-top:10px">Chưa mở camera.</div></div><div><p class="mut">Trạng thái hồ sơ: <strong>' + esc(faceLabel) + '</strong></p><label style="display:flex;gap:8px;align-items:flex-start"><input id="kioskConsent" type="checkbox" style="width:auto;margin-top:5px"><span>Tôi đồng ý xử lý descriptor khuôn mặt trong phiên này.</span></label><div class="bar" style="margin-top:18px"><button class="btn" onclick="kioskStart(\'check-in\')">Kiểm tra & check-in</button><button class="btn g" onclick="kioskStart(\'check-out\')">Kiểm tra & check-out</button></div><button class="btn acc" onclick="kioskPunch()" style="width:100%;margin-top:8px">Xác minh & chấm công</button><button class="btn g" onclick="kioskEnroll()" style="width:100%;margin-top:8px">Đăng ký/cập nhật khuôn mặt</button><p class="mut" style="margin-top:14px">Đăng ký mới sẽ ở trạng thái chờ HR duyệt. Challenge xác minh chỉ dùng một lần và hết hạn sau 2 phút.</p></div></div></div>';
-  if (mng()) $('v').innerHTML += '<div class="card" style="margin-top:16px"><h2>Duyệt khuôn mặt nhân viên</h2>' + (reviewFaces.length ? reviewFaces.map(function (face) { var employee = reviewById.get(Number(face.employee_id)); return '<div class="li"><span><strong>' + esc(employee ? employee.code + ' · ' + employee.name : '#' + face.employee_id) + '</strong><small class="mut">' + esc(face.status) + ' · phiên bản ' + face.version + '</small></span>' + (face.status === 'pending' ? '<span><button class="btn s" onclick="kioskDecision(' + face.employee_id + ',\'approved\')">Duyệt</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối</button></span>' : '') + '</div>'; }).join('') : '<p class="mut">Chưa có đăng ký khuôn mặt chờ duyệt.</p>') + '</div>';
 }
 function attEdit(id, date, ci, co) {
   modal('Sửa công ngày ' + dmy(date) + '/' + date.slice(0, 4), [['check_in', 'Giờ vào', 'time'], ['check_out', 'Giờ ra', 'time'], ['note', 'Ghi chú']], { check_in: ci, check_out: co }, async function (v) {
@@ -698,33 +694,50 @@ async function showHistory(employeeId) {
 }
 
 /* ================= LUỒNG ĐĂNG KÝ KHUÔN MẶT CÓ HR DUYỆT ================= */
-var kioskEnrollSamples = [], kioskEnrollImage = '', kioskEnrollQuality = null;
-function faceStatusText(status, open) {
+function faceStatusText(status, open, requiresReenrollment) {
+  if (requiresReenrollment) return 'Cần đăng ký lại theo mô hình mới';
   if (status === 'approved' && open) return 'Đã duyệt · đã được HR mở quyền đăng ký lại';
   return ({ pending: 'Chờ HR duyệt', approved: 'Đã duyệt', rejected: 'Bị từ chối', re_enroll_pending: 'Chờ HR duyệt yêu cầu đăng ký lại', not_registered: 'Chưa đăng ký' }[status] || 'Chưa đăng ký');
 }
 function kioskCaptureSample() {
   var video = $('kioskVideo');
-  if (!kioskReady || !kioskDescriptor || !video || !video.videoWidth) return toast('Hãy mở camera và chờ kiểm tra khuôn mặt xong.', 'error');
-  if (kioskEnrollSamples.length >= 5) return toast('Đã đủ tối đa 5 mẫu.', 'error');
-  kioskEnrollSamples.push(kioskDescriptor.slice());
-  var canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
-  var ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  var pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data, total = 0;
-  for (var i = 0; i < pixels.length; i += 4) total += (pixels[i] * .299 + pixels[i + 1] * .587 + pixels[i + 2] * .114) / 255;
-  kioskEnrollQuality = { face_count: 1, face_width: Math.round(Number(kioskFaceBox && kioskFaceBox.width) || video.videoWidth), brightness: total / (pixels.length / 4) };
-  if (!kioskEnrollImage) kioskEnrollImage = canvas.toDataURL('image/jpeg', .72);
-  var counter = $('kioskSampleCount'); if (counter) counter.textContent = kioskEnrollSamples.length;
-  var status = $('kioskStatus'); if (status) status.textContent = 'Đã chụp ' + kioskEnrollSamples.length + '/3–5 mẫu. Có thể chụp thêm hoặc gửi HR.';
+  if (kioskActionName !== 'enroll') return toast('Hãy mở camera đăng ký trước khi chụp mẫu.', 'error');
+  if (!kioskReady || !video || !video.videoWidth) return toast('Hãy mở camera trước khi chụp.', 'error');
+  if (kioskCapturingFrames) return toast('Đang chụp ảnh, vui lòng đợi.', 'error');
+  if (kioskEnrollFrames.length) return toast('Đã chụp đủ 3 ảnh. Gửi hồ sơ hoặc mở lại camera để chụp lại.', 'error');
+  try {
+    kioskCapturingFrames = true;
+    kioskEnrollFrames = [];
+    var session = kioskSession;
+    var capture = async function () {
+      for (var index = 0; index < 3; index += 1) {
+        if (session !== kioskSession || !kioskStream || kioskActionName !== 'enroll') throw new Error('Phiên camera đã kết thúc. Hãy thử lại.');
+        kioskEnrollFrames.push(kioskCaptureJpeg(video));
+        if (index < 2) await new Promise(function (resolve) { setTimeout(resolve, 300); });
+      }
+    };
+    capture().then(function () {
+      kioskCapturingFrames = false;
+      var counter = $('kioskSampleCount'); if (counter) counter.textContent = kioskEnrollFrames.length;
+      kioskSetStatus('Đã chụp 3 ảnh. Face Service sẽ tự trích xuất và kiểm tra khuôn mặt.', true);
+    }).catch(function (error) {
+      kioskCapturingFrames = false;
+      kioskEnrollFrames = [];
+      kioskSetStatus(error.message, false);
+    });
+  } catch (error) {
+    kioskCapturingFrames = false;
+    kioskEnrollFrames = [];
+    kioskSetStatus(error.message, false);
+  }
 }
 async function kioskEnroll() {
   var consent = $('kioskConsent');
   if (!consent || !consent.checked) return toast('Bạn cần đồng ý nội dung xử lý dữ liệu trước khi đăng ký.', 'error');
-  if (kioskEnrollSamples.length < 3) return toast('Hãy chụp ít nhất 3 mẫu khuôn mặt.', 'error');
+  if (kioskActionName !== 'enroll' || kioskEnrollFrames.length !== 3) return toast('Hãy mở camera đăng ký và chụp đúng 3 ảnh.', 'error');
   try {
-    var result = await api('/kiosk/enroll', 'POST', { consent: true, samples: kioskEnrollSamples, image: kioskEnrollImage, quality: kioskEnrollQuality });
-    toast('Đã gửi hồ sơ. Vui lòng chờ HR duyệt.', 'success'); kioskStop(); kioskEnrollSamples = []; kioskEnrollImage = ''; render();
+    await api('/kiosk/enroll', 'POST', { consent: true, frames: kioskEnrollFrames });
+    toast('Đã gửi hồ sơ. Vui lòng chờ HR duyệt.', 'success'); kioskStop(); kioskEnrollFrames = []; render();
   } catch (e) { fail(e); }
 }
 async function kioskDecision(employeeId, status) {
@@ -739,25 +752,49 @@ function kioskRequestReEnroll(employeeId) {
   modal('Yêu cầu đăng ký lại khuôn mặt', [['reason', 'Lý do bắt buộc', 'area']], {}, async function (value) {
     if (!String(value.reason || '').trim()) throw new Error('Lý do đăng ký lại là bắt buộc');
     await api('/kiosk/faces/' + employeeId + '/re-enroll-request', 'POST', { reason: value.reason });
-  }, '<p class="mut">Khuôn mặt cũ vẫn được dùng chấm công cho đến khi mẫu mới được HR duyệt.</p>', 'Gửi yêu cầu');
+  }, '<p class="mut">Sau khi gửi yêu cầu, HR/Admin cần mở đăng ký lại và duyệt mẫu mới trước khi bạn dùng Kiosk.</p>', 'Gửi yêu cầu');
 }
 async function kioskReviewImage(employeeId) {
   try { var result = await api('/kiosk/faces/' + employeeId + '/image'); modal('Ảnh đối chiếu HR', [], {}, async function () {}, '<img src="' + esc(result.data_url) + '" alt="Ảnh khuôn mặt chờ duyệt" style="max-width:100%;max-height:420px;border-radius:12px">', 'Đóng'); } catch (e) { fail(e); }
 }
 async function vKiosk() {
-  kioskStop(); kioskEnrollSamples = []; kioskEnrollImage = ''; kioskEnrollQuality = null;
-  var faceState = await api('/kiosk/face').catch(function () { return { status: 'not_registered' }; });
-  var reviewFaces = mng() ? await api('/kiosk/faces').catch(function () { return []; }) : [];
-  var statusText = faceStatusText(faceState.status, faceState.reenroll_allowed);
+  kioskStop(); kioskEnrollFrames = [];
+  var faceState = await api('/kiosk/face');
+  var reviewFaces = mng() ? await api('/kiosk/faces') : [];
+  var statusText = faceStatusText(faceState.status, faceState.reenroll_allowed, faceState.requires_reenrollment);
   var captureAllowed = faceState.status === 'not_registered' || faceState.status === 'rejected' || faceState.reenroll_allowed;
-  var h = '<div class="card"><h2>Đăng ký khuôn mặt & chấm công</h2><p class="mut">Bạn đang đăng nhập bằng tài khoản của mình. Ảnh chỉ giữ tạm để HR đối chiếu rồi xóa; hệ thống chỉ lưu vector số đã mã hóa.</p>' +
+  var h = '<div class="card"><h2>Đăng ký khuôn mặt & chấm công</h2><p class="mut">Face Service xác minh khuôn mặt phía máy chủ. Trình duyệt chỉ gửi 3 ảnh JPEG trong phiên hiện tại; không gửi embedding. Nhận diện dựa trên khuôn mặt, không dựa quần áo/phông nền. Ảnh đăng ký được mã hóa tạm để HR đối chiếu rồi xóa; mẫu khuôn mặt được mã hóa khi lưu.</p>' +
     '<p>Trạng thái hiện tại: <strong>' + esc(statusText) + '</strong></p>' + (faceState.rejection_reason ? '<div class="err">Lý do từ chối: ' + esc(faceState.rejection_reason) + '</div>' : '') +
     '<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;align-items:start"><div><video id="kioskVideo" muted playsinline style="width:100%;max-height:420px;background:#102938;border-radius:16px;object-fit:cover"></video><div id="kioskStatus" class="mut" style="margin-top:10px">Chưa mở camera.</div></div><div>' +
-    '<label style="display:flex;gap:8px;align-items:flex-start"><input id="kioskConsent" type="checkbox" style="width:auto;margin-top:5px"><span>Tôi đồng ý nội dung xử lý dữ liệu khuôn mặt như mô tả ở trên.</span></label>' +
+    '<label style="display:flex;gap:8px;align-items:flex-start"><input id="kioskConsent" type="checkbox" style="width:auto;margin-top:5px"><span>Tôi đồng ý gửi 3 ảnh JPEG lên máy chủ nội bộ để xử lý dữ liệu khuôn mặt.</span></label>' +
     '<div class="bar" style="margin-top:18px"><button class="btn" onclick="kioskStart(\'check-in\')">Check-in</button><button class="btn g" onclick="kioskStart(\'check-out\')">Check-out</button></div><button class="btn acc" onclick="kioskPunch()" style="width:100%;margin-top:8px">Xác minh & chấm công</button>' +
-    (captureAllowed ? '<button class="btn g" onclick="kioskStart(\'enroll\')" style="width:100%;margin-top:8px">Mở camera đăng ký</button><button class="btn g" onclick="kioskCaptureSample()" style="width:100%;margin-top:8px">Chụp mẫu (<span id="kioskSampleCount">0</span>/3–5)</button><button class="btn" onclick="kioskEnroll()" style="width:100%;margin-top:8px">Gửi hồ sơ chờ HR duyệt</button>' : '') +
+    (captureAllowed ? '<button class="btn g" onclick="kioskStart(\'enroll\')" style="width:100%;margin-top:8px">Mở camera đăng ký</button><button class="btn g" onclick="kioskCaptureSample()" style="width:100%;margin-top:8px">Chụp 3 ảnh (<span id="kioskSampleCount">0</span>/3)</button><button class="btn" onclick="kioskEnroll()" style="width:100%;margin-top:8px">Gửi hồ sơ chờ HR duyệt</button>' : '') +
     (faceState.status === 'approved' ? '<button class="btn g" onclick="kioskRequestReEnroll(' + Number(faceState.employee_id) + ')" style="width:100%;margin-top:8px">Yêu cầu đăng ký lại</button>' : '') +
     '</div></div></div>';
   $('v').innerHTML = h;
-  if (mng()) { var pendingCount = reviewFaces.filter(function (face) { return face.status === 'pending' || face.status === 're_enroll_pending'; }).length; $('v').innerHTML += '<div class="card" style="margin-top:16px"><h2>Danh sách khuôn mặt <span class="tag t-wa">' + pendingCount + ' chờ duyệt</span></h2>' + (reviewFaces.length ? '<table><tr><th>Ảnh</th><th>Nhân viên</th><th>Phòng ban</th><th>Ngày gửi</th><th>Trạng thái</th><th></th></tr>' + reviewFaces.map(function (face) { var image = face.status === 'pending' || face.status === 're_enroll_pending' ? '<button class="btn g s" onclick="kioskReviewImage(' + face.employee_id + ')">Xem ảnh</button>' : '<span class="mut">Ảnh đã xóa</span>'; var actions = face.status === 'pending' ? '<button class="btn s" onclick="kioskDecision(' + face.employee_id + ',\'approved\')">Duyệt</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối</button>' : face.status === 're_enroll_pending' ? '<button class="btn g s" onclick="kioskReopen(' + face.employee_id + ')">Mở đăng ký lại</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối yêu cầu</button>' : '<span class="mut">—</span>'; return '<tr><td>' + image + '</td><td>' + esc(face.employee.code + ' · ' + face.employee.name) + '</td><td>' + esc(face.employee.department || '-') + '</td><td>' + esc(face.enrolled_at || '') + '</td><td>' + esc(faceStatusText(face.status)) + '</td><td>' + actions + '</td></tr>'; }).join('') + '</table>' : '<p class="empty">Chưa có hồ sơ khuôn mặt nào.</p>') + '</div>'; }
+  if (mng()) {
+    var pendingCount = reviewFaces.filter(function (face) { return face.status === 'pending' || face.status === 're_enroll_pending'; }).length;
+    var faceRows = reviewFaces.map(function (face) {
+      var image = face.status === 'pending' || face.status === 're_enroll_pending'
+        ? '<button class="btn g s" onclick="kioskReviewImage(' + face.employee_id + ')">Xem ảnh</button>'
+        : '<span class="mut">Ảnh đã xóa</span>';
+      var duplicateWarning = Array.isArray(face.possible_duplicate_with) && face.possible_duplicate_with.length
+        ? '<small class="err" style="display:block">Khả năng trùng, cần HR xác minh với: ' + face.possible_duplicate_with.map(function (duplicate) {
+          return esc((duplicate.code ? duplicate.code + ' · ' : '') + (duplicate.name || ('nhân viên #' + duplicate.employee_id)));
+        }).join(', ') + '. Check-in/out bị khóa với hồ sơ này.</small>'
+        : '';
+      var actions = face.status === 'pending'
+          ? '<button class="btn s" onclick="kioskDecision(' + face.employee_id + ',\'approved\')">Duyệt</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối</button>'
+          : face.status === 're_enroll_pending'
+            ? '<button class="btn g s" onclick="kioskReopen(' + face.employee_id + ')">Mở đăng ký lại</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối yêu cầu</button>'
+            : face.status === 'approved' && Array.isArray(face.possible_duplicate_with) && face.possible_duplicate_with.length
+              ? '<button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Tạm khóa mẫu trùng</button>'
+              : '<span class="mut">—</span>';
+      return '<div class="li"><span><strong>' + esc(face.employee.code + ' · ' + face.employee.name) + '</strong><small class="mut">' +
+        esc(faceStatusText(face.status, false, false)) + ' · phiên bản ' + face.version +
+        '</small>' + duplicateWarning + '</span><span>' + image + ' ' + actions + '</span></div>';
+    }).join('');
+    $('v').innerHTML += '<div class="card" style="margin-top:16px"><h2>Danh sách khuôn mặt <span class="tag t-wa">' +
+      pendingCount + ' chờ duyệt</span></h2>' + (faceRows || '<p class="empty">Chưa có hồ sơ khuôn mặt nào.</p>') + '</div>';
+  }
 }

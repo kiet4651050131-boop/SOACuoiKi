@@ -11,7 +11,7 @@ Object.assign(process.env, {
   IDENTITY_DB_FILE: db('identity'), EMPLOYEE_DB_FILE: db('employee'),
   ATTENDANCE_DB_FILE: db('attendance'), LEAVE_DB_FILE: db('leave'), PAYROLL_DB_FILE: db('payroll'),
   JWT_SECRET: 'demo-test-secret-demo-test-secret-123', INTERNAL_SERVICE_TOKEN: 'demo-test-internal-token',
-  FACE_ENCRYPTION_KEY: 'demo-test-face-encryption-key-32-bytes', NODE_ENV: 'test',
+  NODE_ENV: 'test',
   SMTP_HOST: '', SMTP_PORT: '', SMTP_SECURE: '', SMTP_USER: '', SMTP_PASS: '', SMTP_FROM: '', APP_URL: '',
 });
 require('../test-clock').installTestClock();

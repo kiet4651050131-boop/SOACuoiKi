@@ -3,31 +3,19 @@ const crypto = require('crypto');
 const proofs = new Map();
 const TTL_MS = 120000;
 
-function issue({ userId, employeeId, action, trustScore }) {
+function issue({ userId, employeeId, action }) {
   const token = crypto.randomBytes(32).toString('base64url');
-  proofs.set(token, { userId: Number(userId), employeeId: Number(employeeId), action: String(action || ''), trustScore: Number(trustScore) || 0, expiresAt: Date.now() + TTL_MS });
+  proofs.set(token, { userId: Number(userId), employeeId: Number(employeeId), action: String(action || ''), expiresAt: Date.now() + TTL_MS });
   return token;
 }
 
 function consume(token, { userId, employeeId, action }) {
   const key = String(token || '');
-  let proof = proofs.get(key);
-  let proofKey = key;
-  if (!proof && !token) {
-    for (const [candidateKey, candidate] of proofs) {
-      if (candidate.userId === Number(userId) && candidate.employeeId === Number(employeeId)
-        && candidate.action === String(action || '')) {
-        proof = candidate;
-        proofKey = candidateKey;
-        break;
-      }
-    }
-  }
+  const proof = proofs.get(key);
   if (!proof) return null;
-  proofs.delete(proofKey);
+  proofs.delete(key);
   if (proof.expiresAt < Date.now() || proof.userId !== Number(userId)
-    || proof.employeeId !== Number(employeeId) || proof.action !== String(action || '')
-    || proof.trustScore < 70) return null;
+    || proof.employeeId !== Number(employeeId) || proof.action !== String(action || '')) return null;
   return proof;
 }
 

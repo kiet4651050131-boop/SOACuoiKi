@@ -1,6 +1,10 @@
 node_modules/
 dist/
 .env
+face-service/.venv/
+face-service/__pycache__/
+face-service/.pytest_cache/
+face-service/models/
 *.log
 *.sqlite
 *.db

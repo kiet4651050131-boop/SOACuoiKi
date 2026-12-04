@@ -8,9 +8,8 @@ process.env.EMPLOYEE_DB_FILE = ':memory:';
 process.env.ATTENDANCE_DB_FILE = ':memory:';
 process.env.LEAVE_DB_FILE = ':memory:';
 process.env.PAYROLL_DB_FILE = ':memory:';
-process.env.INTERNAL_SERVICE_TOKEN = 'test-internal-service-token';
+process.env.INTERNAL_SERVICE_TOKEN = 'test-internal-service-token-at-least-32-bytes';
 process.env.TWOFA_REQUIRED = '0';
-process.env.FACE_ENCRYPTION_KEY = 'test-face-encryption-key-32-bytes-minimum';
 process.env.NOTIFICATION_SERVICE_TIMEOUT_MS = '200';
 process.env.CONFIG_SERVICE_TIMEOUT_MS = '200';
 process.env.IDENTITY_SERVICE_TIMEOUT_MS = '3000';
@@ -40,6 +39,83 @@ const { createPayrollApp } = require('./dist/payroll-main');
 const { payrollPeriod, payrollPayslips, payrollAdjustments, payrollAdvances, payrollSalaries } = require('./payroll-client');
 const L = require('./lib');
 const { callConfigService } = require('./config-client');
+const kioskProof = require('./kiosk-proof');
+
+const mockFaceProfiles = new Map();
+const mockFaceService = http.createServer((req, res) => {
+  const send = (status, body) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  const publicProfile = (profile) => {
+    const { frames, ...metadata } = profile;
+    return metadata;
+  };
+  if (req.headers['x-internal-service-token'] !== process.env.INTERNAL_SERVICE_TOKEN) {
+    return send(401, { detail: { code: 'UNAUTHORIZED' } });
+  }
+  const chunks = [];
+  let size = 0;
+  req.on('data', (chunk) => {
+    size += chunk.length;
+    if (size > 2 * 1024 * 1024) {
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => {
+    let payload = {};
+    try { payload = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; }
+    catch { return send(400, { detail: { code: 'INVALID_JSON' } }); }
+    const url = new URL(req.url, 'http://localhost');
+    const match = url.pathname.match(/^\/internal\/v1\/(profiles|enrollments)\/(\d+)(?:\/(image|decision))?$/);
+    if (req.method === 'GET' && url.pathname === '/internal/v1/profiles') {
+      return send(200, Array.from(mockFaceProfiles.values(), publicProfile));
+    }
+    if (match && req.method === 'GET' && match[1] === 'profiles') {
+      const profile = mockFaceProfiles.get(Number(match[2]));
+      return profile ? send(200, publicProfile(profile)) : send(404, { detail: { code: 'NOT_FOUND' } });
+    }
+    if (match && req.method === 'GET' && match[1] === 'enrollments' && match[3] === 'image') {
+      const profile = mockFaceProfiles.get(Number(match[2]));
+      return profile && ['pending', 're_enroll_pending'].includes(profile.status)
+        ? send(200, { data_url: profile.frames[0] })
+        : send(404, { detail: { code: 'NOT_FOUND' } });
+    }
+    if (req.method === 'POST' && url.pathname === '/internal/v1/enroll') {
+      if (!Array.isArray(payload.frames) || payload.frames.length !== 3
+        || payload.consent !== true || !payload.employee_id || !payload.user_id) {
+        return send(400, { detail: { code: 'INVALID_REQUEST' } });
+      }
+      const employeeId = Number(payload.employee_id);
+      if (mockFaceProfiles.has(employeeId)) return send(409, { detail: { code: 'ENROLLMENT_CONFLICT' } });
+      const duplicate = Array.from(mockFaceProfiles.values()).some((profile) =>
+        profile.employee_id !== employeeId && profile.frames[0] === payload.frames[0]);
+      if (duplicate) return send(409, { detail: { code: 'FACE_ALREADY_ENROLLED' } });
+      mockFaceProfiles.set(employeeId, {
+        employee_id: employeeId, user_id: Number(payload.user_id), status: 'pending',
+        version: 1, frames: payload.frames,
+      });
+      return send(200, { ok: true, employee_id: employeeId, status: 'pending' });
+    }
+    if (match && req.method === 'PUT' && match[1] === 'enrollments' && match[3] === 'decision') {
+      const profile = mockFaceProfiles.get(Number(match[2]));
+      if (!profile || profile.status !== 'pending') return send(409, { detail: { code: 'NO_PENDING_ENROLLMENT' } });
+      profile.status = payload.status;
+      return send(200, { ok: true, status: payload.status });
+    }
+    if (req.method === 'POST' && url.pathname === '/internal/v1/verify') {
+      const profile = mockFaceProfiles.get(Number(payload.employee_id));
+      const verified = Boolean(profile && profile.status === 'approved'
+        && profile.user_id === Number(payload.user_id)
+        && Array.isArray(payload.frames) && payload.frames.length === 3
+        && JSON.stringify(payload.frames) === JSON.stringify(profile.frames));
+      return send(200, { verified, code: verified ? 'FACE_VERIFIED' : 'FACE_CHECK_FAILED' });
+    }
+    return send(404, { detail: { code: 'NOT_FOUND' } });
+  });
+});
 
 const shiftTestMonth = (month, offset) => {
   const [year, number] = month.split('-').map(Number);
@@ -281,6 +357,9 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   await payrollApp.listen(0, '127.0.0.1');
   const payrollServer = payrollApp.getHttpServer();
   process.env.PAYROLL_SERVICE_URL = `http://127.0.0.1:${payrollServer.address().port}`;
+  await new Promise((resolve) => mockFaceService.listen(0, '127.0.0.1', resolve));
+  process.env.FACE_SERVICE_URL = `http://127.0.0.1:${mockFaceService.address().port}`;
+  process.env.FACE_SERVICE_TIMEOUT_MS = '2000';
   const nestApp = await createApp();
   await nestApp.listen(0);
   const srv = nestApp.getHttpServer();
@@ -423,6 +502,10 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   const gatewayStatusBody = await gatewayStatus.json();
   ok(gatewayStatus.status === 200 && gatewayStatusBody.registrationOpen === false,
     `Gateway forwards API requests to core: ${gatewayStatus.status} ${JSON.stringify(gatewayStatusBody)}`);
+  ok((await fetch(gatewayBase + '/vendor/human/human.js')).status === 404,
+    'Gateway no longer serves the browser-side face-recognition bundle');
+  ok((await fetch(gatewayBase + '/models/insightface-mobilenet-swish.json')).status === 404,
+    'Gateway no longer serves the browser-side face model');
   const gatewayInvalidJson = await fetch(gatewayBase + '/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -845,23 +928,84 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   ok(assistantPreviousPayroll.s === 200 && assistantPreviousPayroll.d.tool === 'get_payroll_overview' && assistantPreviousPayroll.d.data.month === expectedPreviousMonth, 'tro ly hieu thang truoc');
   const assistantGreeting = await call('POST', '/assistant/chat', { message: 'allo bạn' }, U1);
   ok(assistantGreeting.s === 200 && assistantGreeting.d.tool === 'small_talk' && assistantGreeting.d.message.includes('Chào bạn'), 'tro ly hoi dap chao hoi');
-  ok((await call('POST', '/attendance/check-in', { kiosk: true, trust_score: 69 }, U1)).s === 400, 'kiosk tu choi trust score thap');
-  ok((await call('POST', '/attendance/check-in', { kiosk: true, trust_score: 70 }, U1)).s === 403, 'kiosk gia khong co bang chung khuon mat');
+  ok((await call('POST', '/attendance/check-in', { kiosk: true, trust_score: 100 }, U1)).s === 403, 'kiosk yeu cau proof du trust_score client gui');
+  const proofIdentity = { userId: 7, employeeId: 9, action: 'check-in' };
+  const singleUseProof = kioskProof.issue(proofIdentity);
+  ok(!kioskProof.consume('', proofIdentity), 'attendance proof khong the tim va dung khi client bo token');
+  ok(kioskProof.consume(singleUseProof, proofIdentity) && !kioskProof.consume(singleUseProof, proofIdentity),
+    'attendance proof dung mot lan');
   ok(officeNetwork.ipStatus('203.0.113.10', [{ cidr: '192.168.10.0/24' }], 'block') === 'outside', 'IP ngoai mang duoc danh dau outside');
   ok(officeNetwork.ipStatus('192.168.10.10', [{ cidr: '192.168.10.0/24' }], 'block') === 'in_office', 'IP trong CIDR duoc chap nhan');
   const kioskFace = await call('GET', '/kiosk/face', null, U1);
   ok(kioskFace.s === 200 && kioskFace.d.employee_id, 'kiosk lay duoc ho so nhan vien');
-  const faceVector = [1, ...Array(15).fill(0)];
-  const faceEnroll = await call('POST', '/kiosk/enroll', { consent: true, descriptor: faceVector }, U1);
+  const unavailableFaceServiceUrl = process.env.FACE_SERVICE_URL;
+  process.env.FACE_SERVICE_URL = 'http://127.0.0.1:1';
+  const unavailableFaceProfile = await call('GET', '/kiosk/face', null, U1);
+  process.env.FACE_SERVICE_URL = unavailableFaceServiceUrl;
+  ok(unavailableFaceProfile.s === 503 && unavailableFaceProfile.d.code === 'FACE_SERVICE_UNAVAILABLE',
+    'Core bao loi ro rang khi Face Service khong kha dung');
+  const largeKioskRequest = JSON.stringify({
+    consent: false,
+    frames: Array(3).fill(`data:image/jpeg;base64,${'A'.repeat(360000)}`),
+  });
+  const largeKioskResponse = await fetch(`${base}/kiosk/enroll`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + U1 },
+    body: largeKioskRequest,
+  });
+  ok(largeKioskResponse.status === 400, 'Core cho phep body kiosk toi da 2 MiB truoc khi validate consent');
+  const faceFrames = ['data:image/jpeg;base64,/9j/2Q==', 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', 'data:image/jpeg;base64,/9j/2Q=='];
+  const otherFaceFrames = ['data:image/jpeg;base64,/9j/4AAQSkZJRg==', 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='];
+  const legacyVectorEnroll = await call('POST', '/kiosk/enroll', { consent: true, samples: [[1, 0, 0]] }, U1);
+  ok(legacyVectorEnroll.s === 400, 'core tu choi payload embedding tu client');
+  const faceEnroll = await call('POST', '/kiosk/enroll', { consent: true, frames: faceFrames }, U1);
   ok(faceEnroll.s === 201 && faceEnroll.d.status === 'pending', 'kiosk dang ky khuon mat cho phe duyet');
-  const duplicateFaceEnroll = await call('POST', '/kiosk/enroll', { consent: true, descriptor: faceVector }, U2);
-  ok(duplicateFaceEnroll.s === 409 && duplicateFaceEnroll.d.code === 'DUPLICATE_FACE', 'kiosk tu choi dang ky trung khuon mat');
+  const duplicateFaceEnroll = await call('POST', '/kiosk/enroll', { consent: true, frames: faceFrames }, U2);
+  ok(duplicateFaceEnroll.s === 409 && duplicateFaceEnroll.d.code === 'FACE_ALREADY_ENROLLED', 'kiosk tu choi dang ky trung khuon mat');
   ok((await call('PUT', `/kiosk/faces/${kioskFace.d.employee_id}`, { status: 'approved' }, A)).s === 200, 'HR duyet khuon mat kiosk');
-  const faceChallenge = await call('POST', '/kiosk/challenge', null, U1);
+  const faceList = await call('GET', '/kiosk/faces', null, A);
+  ok(faceList.s === 200 && faceList.d.some((profile) => profile.employee_id === kioskFace.d.employee_id),
+    'HR xem duoc danh sach ho so khuon mat tu Face Service');
+  ok((await call('POST', '/kiosk/enroll', {
+    consent: true, frames: faceFrames, employee_id: kioskFace.d.employee_id, user_id: 1,
+  }, U2)).s === 400, 'Core khong chap nhan employee_id do client tu gui');
+  const secondEmployeeFace = await call('GET', '/kiosk/face', null, U2);
+  const missingProfileApproval = await call('PUT', `/kiosk/faces/${secondEmployeeFace.d.employee_id}`, { status: 'approved' }, A);
+  ok(missingProfileApproval.s === 409, 'HR chi duyet duoc ho so co tren Face Service');
+  const faceChallenge = await call('POST', '/kiosk/challenge', { action: 'check-in' }, U1);
   ok(faceChallenge.s === 200 && faceChallenge.d.challenge_id && faceChallenge.d.nonce, 'kiosk tao challenge nonce');
-  const wrongFace = await call('POST', '/kiosk/verify', { challenge_id: faceChallenge.d.challenge_id, nonce: faceChallenge.d.nonce, descriptor: [0, 1, ...Array(14).fill(0)] }, U1);
-  ok(wrongFace.s === 200 && wrongFace.d.matched === false, 'kiosk tu choi vector nguoi la');
-  ok((await call('POST', '/kiosk/verify', { challenge_id: faceChallenge.d.challenge_id, nonce: faceChallenge.d.nonce, descriptor: faceVector }, U1)).s === 400, 'kiosk tu choi nonce dung lai');
+  const incompleteChallenge = await call('POST', '/kiosk/challenge', { action: 'check-in' }, U1);
+  ok((await call('POST', '/kiosk/verify', {
+    challenge_id: incompleteChallenge.d.challenge_id, nonce: incompleteChallenge.d.nonce,
+    frames: faceFrames.slice(0, 2), action: 'check-in',
+  }, U1)).s === 400, 'kiosk yeu cau du khung hinh xac minh');
+  ok((await call('POST', '/kiosk/verify', {
+    challenge_id: faceChallenge.d.challenge_id, nonce: faceChallenge.d.nonce,
+    frames: faceFrames, samples: [1, 2, 3], action: 'check-in',
+  }, U1)).s === 400, 'Core tu choi embedding hoac truong khong duoc phep trong verify');
+  const verifiedFace = await call('POST', '/kiosk/verify', {
+    challenge_id: faceChallenge.d.challenge_id, nonce: faceChallenge.d.nonce,
+    frames: faceFrames, action: 'check-in',
+  }, U1);
+  ok(verifiedFace.s === 200 && verifiedFace.d.matched === true && verifiedFace.d.kiosk_proof
+    && !Object.prototype.hasOwnProperty.call(verifiedFace.d, 'trust_score'),
+  'Face Service verify tra proof nhung khong tra diem similarity');
+  const wrongFaceChallenge = await call('POST', '/kiosk/challenge', { action: 'check-in' }, U1);
+  const wrongFace = await call('POST', '/kiosk/verify', {
+    challenge_id: wrongFaceChallenge.d.challenge_id, nonce: wrongFaceChallenge.d.nonce,
+    frames: otherFaceFrames, action: 'check-in',
+  }, U1);
+  ok(wrongFace.s === 200 && wrongFace.d.matched === false && !wrongFace.d.kiosk_proof,
+    'kiosk khong cap proof khi Face Service khong khop');
+  const actionChallenge = await call('POST', '/kiosk/challenge', { action: 'check-in' }, U1);
+  ok((await call('POST', '/kiosk/verify', {
+    challenge_id: actionChallenge.d.challenge_id, nonce: actionChallenge.d.nonce,
+    frames: faceFrames, action: 'check-out',
+  }, U1)).s === 400, 'kiosk tu choi doi check-in challenge thanh check-out');
+  ok((await call('POST', '/kiosk/verify', {
+    challenge_id: wrongFaceChallenge.d.challenge_id, nonce: wrongFaceChallenge.d.nonce,
+    frames: faceFrames, action: 'check-in',
+  }, U1)).s === 400, 'kiosk tu choi nonce dung lai');
   const alerts = await call('GET', `/alerts?month=${testMonth}`, null, A);
   ok(alerts.s === 200 && Array.isArray(alerts.d.alerts) && alerts.d.thresholds.overtime_hours === 40 && alerts.d.period.month === testMonth, 'canh bao truoc khi chot luong');
   ok(alerts.d.summary && alerts.d.summary.unresolved_critical !== undefined && alerts.d.can_lock !== undefined, 'canh bao phan biet critical voi warning');
@@ -1133,5 +1277,6 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   console.log(`OK: ${n} kiem tra dat`);
   await new Promise((resolve) => gatewayServer.close(resolve));
   await nestApp.close();
+  await new Promise((resolve) => mockFaceService.close(resolve));
   await employeeApp.close();
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

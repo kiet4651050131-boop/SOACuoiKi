@@ -92,8 +92,6 @@ router.get('/export', wrap(async (req, res) => {
 router.post('/check-in', wrap(async (req, res) => {
   const mode = await requireAllowedSelfService(req);
   const kiosk = req.body && req.body.kiosk === true;
-  const trustScore = kiosk ? Math.max(0, Math.min(100, Number(req.body.trust_score) || 0)) : null;
-  if (kiosk && trustScore < 70) return res.status(400).json({ error: 'Trust Score kiosk chua dat nguong an toan' });
   const e = await L.meEmp(req.user);
   if (kiosk && !kioskProof.consume(req.body?.kiosk_proof, { userId: req.user.id, employeeId: e?.id, action: 'check-in' })) {
     return res.status(403).json({ error: 'Bằng chứng xác minh khuôn mặt không hợp lệ hoặc đã hết hạn' });
@@ -112,15 +110,13 @@ router.post('/check-in', wrap(async (req, res) => {
     employee_id: e.id, date: d, check_in: checkIn, check_out: cur ? cur.check_out : null,
     note: cur ? cur.note : '', source: kiosk ? 'kiosk' : 'manual-emergency', ...network,
   });
-  audit(req.user, `Check-in ${d}${kiosk ? ` kiosk (trust ${trustScore})` : ''}`);
-  res.json({ ok: true, check_in: checkIn, source: kiosk ? 'kiosk' : 'manual-emergency', emergency: mode.mode === 'emergency', trust_score: trustScore, ip_status: network.ip_status });
+  audit(req.user, `Check-in ${d}${kiosk ? ' kiosk' : ''}`);
+  res.json({ ok: true, check_in: checkIn, source: kiosk ? 'kiosk' : 'manual-emergency', emergency: mode.mode === 'emergency', ip_status: network.ip_status });
 }));
 
 router.post('/check-out', wrap(async (req, res) => {
   const mode = await requireAllowedSelfService(req);
   const kiosk = req.body && req.body.kiosk === true;
-  const trustScore = kiosk ? Math.max(0, Math.min(100, Number(req.body.trust_score) || 0)) : null;
-  if (kiosk && trustScore < 70) return res.status(400).json({ error: 'Trust Score kiosk chua dat nguong an toan' });
   const e = await L.meEmp(req.user);
   if (kiosk && !kioskProof.consume(req.body?.kiosk_proof, { userId: req.user.id, employeeId: e?.id, action: 'check-out' })) {
     return res.status(403).json({ error: 'Bằng chứng xác minh khuôn mặt không hợp lệ hoặc đã hết hạn' });
@@ -137,8 +133,8 @@ router.post('/check-out', wrap(async (req, res) => {
     employee_id: e.id, date: d, check_in: cur.check_in, check_out: checkOut,
     note: cur.note, source: kiosk ? 'kiosk' : 'manual-emergency', ...network,
   });
-  audit(req.user, `Check-out ${L.today()}${kiosk ? ` kiosk (trust ${trustScore})` : ''}`);
-  res.json({ ok: true, check_out: checkOut, source: kiosk ? 'kiosk' : 'manual-emergency', emergency: mode.mode === 'emergency', trust_score: trustScore, ip_status: network.ip_status });
+  audit(req.user, `Check-out ${L.today()}${kiosk ? ' kiosk' : ''}`);
+  res.json({ ok: true, check_out: checkOut, source: kiosk ? 'kiosk' : 'manual-emergency', emergency: mode.mode === 'emergency', ip_status: network.ip_status });
 }));
 
 // Nhân viên có thể xin chấm công thủ công cho một ngày cụ thể khi Kiosk gặp sự cố.
