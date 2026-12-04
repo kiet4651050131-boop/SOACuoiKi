@@ -761,13 +761,31 @@ async function vKiosk() {
   kioskStop(); kioskEnrollFrames = [];
   var faceState = await api('/kiosk/face');
   var reviewFaces = mng() ? await api('/kiosk/faces') : [];
+  var attendanceState = await api('/attendance/today');
   var statusText = faceStatusText(faceState.status, faceState.reenroll_allowed, faceState.requires_reenrollment);
   var captureAllowed = faceState.status === 'not_registered' || faceState.status === 'rejected' || faceState.reenroll_allowed;
+  var punchAction = '';
+  var attendanceMessage = '';
+  if (!attendanceState.employee) {
+    attendanceMessage = 'Tài khoản chưa có hồ sơ nhân viên để chấm công.';
+  } else if (!attendanceState.check_in) {
+    punchAction = 'check-in';
+    attendanceMessage = 'Chưa check-in hôm nay.';
+  } else if (!attendanceState.check_out) {
+    punchAction = 'check-out';
+    attendanceMessage = 'Đã check-in lúc ' + attendanceState.check_in + '. Có thể check-out.';
+  } else {
+    attendanceMessage = 'Đã check-in lúc ' + attendanceState.check_in + ' và check-out lúc ' + attendanceState.check_out + ' hôm nay.';
+  }
+  var punchControls = punchAction
+    ? '<div class="bar" style="margin-top:18px"><button class="btn' + (punchAction === 'check-out' ? ' g' : '') + '" onclick="kioskStart(\'' + punchAction + '\')">' +
+      (punchAction === 'check-in' ? 'Check-in' : 'Check-out') + '</button></div><button class="btn acc" onclick="kioskPunch()" style="width:100%;margin-top:8px">Xác minh & chấm công</button>'
+    : '';
   var h = '<div class="card"><h2>Đăng ký khuôn mặt & chấm công</h2><p class="mut">Face Service xác minh khuôn mặt phía máy chủ. Trình duyệt chỉ gửi 3 ảnh JPEG trong phiên hiện tại; không gửi embedding. Nhận diện dựa trên khuôn mặt, không dựa quần áo/phông nền. Ảnh đăng ký được mã hóa tạm để HR đối chiếu rồi xóa; mẫu khuôn mặt được mã hóa khi lưu.</p>' +
     '<p>Trạng thái hiện tại: <strong>' + esc(statusText) + '</strong></p>' + (faceState.rejection_reason ? '<div class="err">Lý do từ chối: ' + esc(faceState.rejection_reason) + '</div>' : '') +
     '<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;align-items:start"><div><video id="kioskVideo" muted playsinline style="width:100%;max-height:420px;background:#102938;border-radius:16px;object-fit:cover"></video><div id="kioskStatus" class="mut" style="margin-top:10px">Chưa mở camera.</div></div><div>' +
     '<label style="display:flex;gap:8px;align-items:flex-start"><input id="kioskConsent" type="checkbox" style="width:auto;margin-top:5px"><span>Tôi đồng ý gửi 3 ảnh JPEG lên máy chủ nội bộ để xử lý dữ liệu khuôn mặt.</span></label>' +
-    '<div class="bar" style="margin-top:18px"><button class="btn" onclick="kioskStart(\'check-in\')">Check-in</button><button class="btn g" onclick="kioskStart(\'check-out\')">Check-out</button></div><button class="btn acc" onclick="kioskPunch()" style="width:100%;margin-top:8px">Xác minh & chấm công</button>' +
+    '<p class="mut">' + esc(attendanceMessage) + '</p>' + punchControls +
     (captureAllowed ? '<button class="btn g" onclick="kioskStart(\'enroll\')" style="width:100%;margin-top:8px">Mở camera đăng ký</button><button class="btn g" onclick="kioskCaptureSample()" style="width:100%;margin-top:8px">Chụp 3 ảnh (<span id="kioskSampleCount">0</span>/3)</button><button class="btn" onclick="kioskEnroll()" style="width:100%;margin-top:8px">Gửi hồ sơ chờ HR duyệt</button>' : '') +
     (faceState.status === 'approved' ? '<button class="btn g" onclick="kioskRequestReEnroll(' + Number(faceState.employee_id) + ')" style="width:100%;margin-top:8px">Yêu cầu đăng ký lại</button>' : '') +
     '</div></div></div>';
