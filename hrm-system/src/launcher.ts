@@ -10,12 +10,18 @@ interface ExitResult {
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitForService(url: string, serviceName: string, serviceExit: Promise<ExitResult>) {
-  const deadline = Date.now() + 15000;
+async function waitForService(
+  url: string,
+  serviceName: string,
+  serviceExit: Promise<ExitResult>,
+  timeoutMs = 15000,
+  requestTimeoutMs = 1000,
+) {
+  const deadline = Date.now() + timeoutMs;
   let lastError = 'health check did not succeed';
   while (Date.now() < deadline) {
     const result = await Promise.race([
-      fetch(url, { signal: AbortSignal.timeout(1000) })
+      fetch(url, { signal: AbortSignal.timeout(requestTimeoutMs) })
         .then((response) => response.ok ? 'ready' : `health check returned HTTP ${response.status}`)
         .catch((error: unknown) => {
           lastError = error instanceof Error ? error.message : String(error);
@@ -32,9 +38,36 @@ async function waitForService(url: string, serviceName: string, serviceExit: Pro
   throw new Error(`${serviceName} did not become ready: ${lastError}`);
 }
 
+async function assertFaceServiceAuthorized(url: string, token: string, timeoutMs = 5000) {
+  const response = await fetch(new URL('/internal/v1/health', url), {
+    headers: { 'X-Internal-Service-Token': token },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  await response.body?.cancel();
+  if (response.status === 401 || response.status === 403) {
+    throw new Error('Face Service rejected INTERNAL_SERVICE_TOKEN; ensure it matches the Core configuration and restart HRM');
+  }
+  if (!response.ok) {
+    throw new Error(`Face Service internal API readiness check returned HTTP ${response.status}`);
+  }
+}
+
 function startNode(file: string, env: NodeJS.ProcessEnv) {
   return spawn(process.execPath, [path.join(__dirname, file)], {
     env: { ...env, HRM_LAUNCHER_MANAGED: '1' },
+    stdio: 'inherit',
+  });
+}
+
+function startFaceService(env: NodeJS.ProcessEnv) {
+  const repositoryRoot = path.resolve(__dirname, '..');
+  const pythonDirectory = process.platform === 'win32' ? 'Scripts' : 'bin';
+  const pythonExecutable = process.platform === 'win32' ? 'python.exe' : 'python';
+  const python = env.FACE_SERVICE_PYTHON
+    || path.join(repositoryRoot, 'face-service', '.venv', pythonDirectory, pythonExecutable);
+  return spawn(python, [path.join(repositoryRoot, 'face-service', 'run.py')], {
+    cwd: repositoryRoot,
+    env,
     stdio: 'inherit',
   });
 }
@@ -64,6 +97,9 @@ async function run() {
   const identityPort = Number(process.env.IDENTITY_PORT ?? 3001);
   const identityHost = process.env.IDENTITY_HOST ?? '127.0.0.1';
   const identityUrl = process.env.IDENTITY_SERVICE_URL ?? `http://${identityHost}:${identityPort}`;
+  const facePort = Number(process.env.FACE_SERVICE_PORT ?? 3006);
+  const faceHost = process.env.FACE_SERVICE_HOST ?? '127.0.0.1';
+  const faceUrl = process.env.FACE_SERVICE_URL ?? `http://${faceHost}:${facePort}`;
   const employeePort = Number(process.env.EMPLOYEE_PORT ?? 3002);
   const employeeHost = process.env.EMPLOYEE_HOST ?? '127.0.0.1';
   const employeeUrl = process.env.EMPLOYEE_SERVICE_URL ?? `http://${employeeHost}:${employeePort}`;
@@ -109,6 +145,7 @@ async function run() {
   let configExit: Promise<ExitResult> | undefined;
   let identity: ChildProcess | undefined;
   let identityExit: Promise<ExitResult> | undefined;
+  let faceService: ChildProcess | undefined;
   let employee: ChildProcess | undefined;
   let employeeExit: Promise<ExitResult> | undefined;
   let leave: ChildProcess | undefined;
@@ -126,6 +163,7 @@ async function run() {
     if (gateway && gateway.exitCode === null) gateway.kill(signal);
     if (core && core.exitCode === null) core.kill(signal);
     if (identity && identity.exitCode === null) identity.kill(signal);
+    if (faceService && faceService.exitCode === null) faceService.kill(signal);
     if (employee && employee.exitCode === null) employee.kill(signal);
     if (leave && leave.exitCode === null) leave.kill(signal);
     if (attendance && attendance.exitCode === null) attendance.kill(signal);
@@ -268,6 +306,20 @@ async function run() {
     });
     identityExit = trackExit(identity, 'Identity Service');
     await waitForService(new URL('/health', identityUrl).toString(), 'Identity Service', identityExit);
+    faceService = startFaceService({
+      ...process.env,
+      FACE_SERVICE_HOST: faceHost,
+      FACE_SERVICE_PORT: String(facePort),
+    });
+    const faceServiceExit = trackExit(faceService, 'Face Service');
+    await waitForService(
+      new URL('/health', faceUrl).toString(),
+      'Face Service',
+      faceServiceExit,
+      60000,
+      15000,
+    );
+    await assertFaceServiceAuthorized(faceUrl, internalToken);
     core = startNode('main.js', {
       ...withoutEnv(process.env, [
         'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'EMAIL_DB_FILE',
@@ -319,6 +371,7 @@ async function run() {
       { name: 'attendance', file: 'attendance-main.js', port: attendancePort, host: attendanceHost, url: attendanceUrl, child: attendance! },
       { name: 'payroll', file: 'payroll-main.js', port: payrollPort, host: payrollHost, url: payrollUrl, child: payroll! },
       { name: 'identity', file: 'identity-main.js', port: identityPort, host: identityHost, url: identityUrl, child: identity! },
+      { name: 'face', file: 'run.py', port: facePort, host: faceHost, url: faceUrl, child: faceService! },
       { name: 'core', file: 'main.js', port: corePort, host: coreHost, url: coreUrl, child: core! },
       { name: 'gateway', file: 'gateway-main.js', port: Number(process.env.PORT ?? 3000), host: process.env.GATEWAY_HOST ?? '127.0.0.1', url: `http://${process.env.GATEWAY_HOST ?? '127.0.0.1'}:${process.env.PORT ?? 3000}`, child: gateway! },
     ];
@@ -340,15 +393,43 @@ async function run() {
       const waitMs = Math.min(5000, 250 * (2 ** (attempts.length - 1)));
       await delay(waitMs);
       if (shuttingDown) return;
-      const portKey = service.name === 'gateway' ? 'PORT' : `${service.name.toUpperCase()}_PORT`;
-      const hostKey = service.name === 'gateway' ? 'GATEWAY_HOST' : `${service.name.toUpperCase()}_HOST`;
-      const child = startNode(service.file, {
+      if (service.name === 'face' && service.child.exitCode === null && !service.child.signalCode) {
+        const previous = service.child;
+        previous.kill('SIGTERM');
+        await new Promise<void>((resolve) => {
+          if (previous.exitCode !== null || previous.signalCode) {
+            resolve();
+            return;
+          }
+          const timeout = setTimeout(resolve, 5000);
+          timeout.unref();
+          previous.once('exit', () => {
+            clearTimeout(timeout);
+            resolve();
+          });
+        });
+        if (previous.exitCode === null && !previous.signalCode) {
+          console.error(JSON.stringify({ event: 'service_restart_stop_timeout', service: service.name }));
+          return;
+        }
+      }
+      const portKey = service.name === 'gateway' ? 'PORT' : service.name === 'face' ? 'FACE_SERVICE_PORT' : `${service.name.toUpperCase()}_PORT`;
+      const hostKey = service.name === 'gateway' ? 'GATEWAY_HOST' : service.name === 'face' ? 'FACE_SERVICE_HOST' : `${service.name.toUpperCase()}_HOST`;
+      const child = service.name === 'face'
+        ? startFaceService({
+          ...process.env,
+          [portKey]: String(service.port),
+          [hostKey]: service.host,
+          INTERNAL_SERVICE_TOKEN: internalToken,
+        })
+        : startNode(service.file, {
         ...process.env,
         [portKey]: String(service.port),
         [hostKey]: service.host,
         INTERNAL_SERVICE_TOKEN: internalToken,
       });
       service.child = child;
+      if (service.name === 'face') faceService = child;
       console.error(JSON.stringify({ event: 'service_restart', service: service.name, attempt: attempts.length, delay_ms: waitMs }));
     };
     const monitor = async () => {
@@ -361,8 +442,16 @@ async function run() {
           try {
             const response = await fetch(new URL('/health', service.url), { signal: AbortSignal.timeout(1000) });
             if (!response.ok) await restartOne(service);
+            else if (service.name === 'face') {
+              const internalResponse = await fetch(new URL('/internal/v1/health', service.url), {
+                headers: { 'X-Internal-Service-Token': internalToken },
+                signal: AbortSignal.timeout(1000),
+              });
+              await internalResponse.body?.cancel();
+              if (!internalResponse.ok) await restartOne(service);
+            }
           } catch {
-            if (service.child.exitCode !== null) await restartOne(service);
+            if (service.name === 'face' || service.child.exitCode !== null) await restartOne(service);
           }
         }
         await delay(healthIntervalMs);
@@ -386,6 +475,7 @@ async function run() {
     if (gateway && gateway.exitCode === null) gateway.kill('SIGTERM');
     if (core && core.exitCode === null) core.kill('SIGTERM');
     if (identity && identity.exitCode === null) identity.kill('SIGTERM');
+    if (faceService && faceService.exitCode === null) faceService.kill('SIGTERM');
     if (employee && employee.exitCode === null) employee.kill('SIGTERM');
     if (leave && leave.exitCode === null) leave.kill('SIGTERM');
     if (attendance && attendance.exitCode === null) attendance.kill('SIGTERM');

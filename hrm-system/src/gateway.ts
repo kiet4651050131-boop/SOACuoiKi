@@ -87,8 +87,6 @@ export function createGateway(options: GatewayOptions = {}) {
         '/auth/2fa/setup',
         '/auth/2fa/confirm',
         '/auth/2fa/verify',
-        '/auth/2fa/recovery-email',
-        '/auth/2fa/account-verification',
       ].includes(route));
   }
 

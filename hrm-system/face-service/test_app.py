@@ -82,6 +82,13 @@ class FaceServiceTests(unittest.TestCase):
         )
         self.assertEqual(decision.status_code, 200)
 
+    def test_internal_health_requires_the_shared_service_token(self):
+        unauthorized = self.client.get("/internal/v1/health")
+        authorized = self.client.get("/internal/v1/health", headers=self.headers)
+        self.assertEqual(unauthorized.status_code, 401)
+        self.assertEqual(authorized.status_code, 200)
+        self.assertEqual(authorized.json(), {"status": "ok", "service": "face"})
+
     def test_enrollment_calculates_and_persists_server_template_then_hr_approves(self):
         response = self.client.post(
             "/internal/v1/enroll",

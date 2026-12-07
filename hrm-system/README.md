@@ -13,7 +13,8 @@ Backend: Node.js + NestJS (Express adapter) + TypeScript + SQLite (`node:sqlite`
 - Leave Service chạy riêng trên `LEAVE_PORT` (mặc định `3004`), sở hữu `LEAVE_DB_FILE` và lưu loại nghỉ, đơn nghỉ, đề nghị tăng ca. Core và Attendance gọi API nội bộ; Core truyền quota hiện hành từ Config cache khi yêu cầu tính số dư phép.
 - Attendance Service chạy riêng trên `ATTENDANCE_PORT` (mặc định `3003`), sở hữu `ATTENDANCE_DB_FILE` và lưu dữ liệu chấm công. Service tính tổng hợp công bằng cách gọi Config và Leave Service qua API; không đọc DB của Core.
 - Payroll Service chạy riêng trên `PAYROLL_PORT` (mặc định `3005`), sở hữu `PAYROLL_DB_FILE` và lưu lương, kỳ lương, phiếu lương, điều chỉnh và ứng lương. Payroll lấy nhân viên, cấu hình, công và tăng ca qua API; không đọc DB của Core hoặc service khác.
-- Gateway không truy cập database. Lệnh `npm start` khởi chạy cả chín process; các service kiểm tra health trước khi nhận lưu lượng.
+- Face Service chạy riêng bằng Python trên `FACE_SERVICE_HOST`/`FACE_SERVICE_PORT` (mặc định `127.0.0.1:3006`), cần môi trường `face-service/.venv` và model ONNX đã cấu hình. Lệnh `npm start` tự khởi chạy, kiểm tra cả model lẫn `INTERNAL_SERVICE_TOKEN`, rồi mới mở Gateway; Face Service cũng được giám sát và tự khởi động lại nếu health/authentication lỗi. `chay-rieng.bat` mở service này trong cửa sổ riêng. Chỉ dùng **một** cách khởi động tại một thời điểm; sau khi đổi khóa trong `.env`, hãy đóng các cửa sổ service cũ rồi chạy lại `npm start`.
+- Gateway không truy cập database. Lệnh `npm start` khởi chạy các service Node.js và Face Service; các service kiểm tra health trước khi nhận lưu lượng.
 - Gateway áp dụng timeout `GATEWAY_TIMEOUT_MS` (mặc định 35 giây, đủ dài cho trợ lý AI); lỗi kết nối hoặc timeout trả HTTP 503 với mã `CORE_SERVICE_UNAVAILABLE`.
 - Gateway áp dụng `IDENTITY_SERVICE_TIMEOUT_MS` (mặc định 3 giây); nếu Identity không khả dụng, request cần đăng nhập trả HTTP 503.
 - Core áp dụng timeout `EMAIL_SERVICE_TIMEOUT_MS` cho email; các lệnh thông báo/audit dùng `NOTIFICATION_SERVICE_TIMEOUT_MS`, không chặn nghiệp vụ và ghi lỗi nếu gửi thất bại.
@@ -56,7 +57,7 @@ Face Service cần `FACE_SERVICE_ENCRYPTION_KEY` là 64 ký tự hex (32 byte) v
 
 ### Face Service — web cutover
 
-`face-service/` is a separate Python/FastAPI service. Set `FACE_SERVICE_URL`, `FACE_SERVICE_TIMEOUT_MS`, and a shared `INTERNAL_SERVICE_TOKEN`; provision an InsightFace ONNX model pack locally as described in [face-service/README.md](./face-service/README.md). The web client sends exactly three JPEG frames; Core supplies the authenticated user and employee IDs. Enroll and verification happen server-side, HR/Admin approval remains required, and Attendance accepts only a short-lived single-use proof issued after a successful verification. Active liveness, early office-IP checking at challenge creation, and device binding remain future work.
+`face-service/` is a separate Python/FastAPI service. Set `FACE_SERVICE_URL`, `FACE_SERVICE_TIMEOUT_MS`, and a shared `INTERNAL_SERVICE_TOKEN`; provision the `face-service/.venv` Python environment and an InsightFace ONNX model pack locally as described in [face-service/README.md](./face-service/README.md). `npm start` starts it automatically; the manual `chay-rieng.bat` flow also opens it in a separate window. The web client sends exactly three JPEG frames; Core supplies the authenticated user and employee IDs. Enroll and verification happen server-side, HR/Admin approval remains required, and Attendance accepts only a short-lived single-use proof issued after a successful verification. Active liveness, early office-IP checking at challenge creation, and device binding remain future work.
 
 Employee Service (`EMPLOYEE_PORT`, mặc định 3002) đã sở hữu dữ liệu nhân viên/tổ chức/lịch sử trong `employee.db`; các route và caller đã chuyển sang API.
 
@@ -70,13 +71,11 @@ Lần chạy đầu tiên, màn hình đăng nhập có nút tạo **tài khoả
 
 ## Two-factor authentication (Admin/HR)
 
-Admin và HR cần nhập thêm mã 6 số từ ứng dụng Authenticator sau khi đăng nhập bằng mật khẩu. Khi đăng nhập lần đầu, hệ thống hiển thị secret để thêm thủ công vào ứng dụng; sau khi xác nhận, hệ thống cấp 10 mã khôi phục dùng một lần.
+Tạm thời, đăng nhập chưa yêu cầu xác thực hai lớp; Admin có thể đăng nhập bằng mật khẩu như trước. Phần thiết lập Authenticator sẽ được hoàn thiện và bật lại sau.
 
 Thiết lập trong môi trường chạy:
 
-```env
-TWOFA_ENCRYPTION_KEY=<64 ký tự hex hoặc base64 của 32 byte> # production; local có khóa mặc định ổn định
-```
+Khi bật lại 2FA, cần cấu hình khóa mã hóa riêng trong môi trường production.
 
 Tạo khóa an toàn bằng Node.js:
 
@@ -84,7 +83,7 @@ Tạo khóa an toàn bằng Node.js:
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-2FA là tính năng tùy chọn dành cho Admin/HR: người dùng bật trong Hồ sơ cá nhân, sau đó các lần đăng nhập tiếp theo mới yêu cầu mã OTP. Không commit khóa mã hóa vào Git; môi trường production phải đặt `TWOFA_ENCRYPTION_KEY` riêng.
+Hệ thống chỉ cho phép Admin đầu tiên được tạo qua đăng ký khởi tạo; mục Tài khoản không cho tạo thêm Admin hoặc nâng vai trò tài khoản khác thành Admin.
 
 ## Chức năng
 - Đăng ký, đăng nhập (giới hạn đăng nhập sai), đổi mật khẩu, khôi phục mật khẩu qua email, Admin cấp mật khẩu tạm ngẫu nhiên và bắt đổi ở lần đăng nhập tiếp theo

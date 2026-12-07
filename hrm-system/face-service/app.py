@@ -749,6 +749,10 @@ def create_app(
             raise HTTPException(status_code=409, detail={"code": "ENROLLMENT_CONFLICT"}) from exc
         return {"ok": True, "employee_id": payload.employee_id, "status": "pending"}
 
+    @application.get("/internal/v1/health", dependencies=[internal])
+    def internal_health():
+        return {"status": "ok", "service": "face"}
+
     @application.get("/internal/v1/enrollments", dependencies=[internal])
     def list_enrollments():
         return store.pending_profiles()

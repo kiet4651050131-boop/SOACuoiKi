@@ -8,8 +8,7 @@ function callIdentityService(path, options = {}) {
     serviceName: 'Identity Service',
     passThrough4xx: true,
     passThrough401: path === '/internal/v1/auth/login'
-      || path === '/internal/v1/auth/2fa/verify'
-      || path === '/internal/v1/auth/2fa/account-verification',
+      || path === '/internal/v1/auth/2fa/verify',
   });
 }
 

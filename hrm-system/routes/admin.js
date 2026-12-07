@@ -24,6 +24,7 @@ router.post('/users', need('admin', 'hr'), wrap(async (req, res) => {
   if (!name) return res.status(400).json({ error: 'Vui lòng nhập họ tên' });
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Email không hợp lệ' });
   if (!ROLES.includes(role)) return res.status(400).json({ error: 'Vai trò không hợp lệ' });
+  if (role === 'admin') return res.status(403).json({ error: 'Không thể tạo thêm tài khoản Admin' });
   if (req.user.role === 'hr' && role !== 'employee') return res.status(403).json({ error: 'HR chỉ được tạo tài khoản Nhân viên' });
   if (password !== undefined && password.length < 8) return res.status(400).json({ error: 'Mật khẩu tối thiểu 8 ký tự' });
   const result = await callIdentityService('/internal/v1/users', {
@@ -38,6 +39,7 @@ router.put('/users/:id/role', need('admin'), wrap(async (req, res) => {
   if (Number(req.params.id) === req.user.id) return res.status(400).json({ error: 'Không thể đổi vai trò của chính mình' });
   const role = (req.body || {}).role;
   if (!ROLES.includes(role)) return res.status(400).json({ error: 'Vai trò không hợp lệ' });
+  if (role === 'admin') return res.status(403).json({ error: 'Không thể cấp thêm vai trò Admin' });
   const result = await callIdentityService(`/internal/v1/users/${encodeURIComponent(req.params.id)}/role`, {
     method: 'PUT',
     body: { role },

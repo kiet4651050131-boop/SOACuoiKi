@@ -76,16 +76,6 @@ router.post('/2fa/verify', wrap(async (req, res) => {
   res.json(result);
 }));
 
-router.post('/2fa/recovery-email', wrap(async (req, res) => {
-  res.json(await callIdentityService('/internal/v1/auth/2fa/recovery-email', { method: 'POST', body: { challenge_token: req.body?.challenge_token, ip: req.ip } }));
-}));
-
-router.post('/2fa/account-verification', wrap(async (req, res) => {
-  const result = await callIdentityService('/internal/v1/auth/2fa/account-verification', { method: 'POST', body: { challenge_token: req.body?.challenge_token, code: req.body?.code } });
-  audit(result.user, 'Xác minh tài khoản qua email và đăng nhập');
-  res.json(result);
-}));
-
 router.get('/2fa/status', auth, wrap(async (req, res) => {
   res.json(await callIdentityService(`/internal/v1/auth/2fa/status?user_id=${encodeURIComponent(req.user.id)}`));
 }));
