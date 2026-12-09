@@ -13,7 +13,15 @@ function auth(req, res, next) {
   if (!hasTrustedGateway(req)) return res.status(401).json({ error: 'Chưa đăng nhập' });
   const id = Number(req.headers['x-user-id']);
   const email = String(req.headers['x-user-email'] || '');
-  const name = String(req.headers['x-user-name'] || '');
+  const encodedName = String(req.headers['x-user-name'] || '');
+  let name = encodedName;
+  if (encodedName.startsWith('b64.')) {
+    try {
+      name = Buffer.from(encodedName.slice(4), 'base64url').toString('utf8');
+    } catch {
+      name = '';
+    }
+  }
   const role = String(req.headers['x-user-role'] || '');
   const mustChange = Number(req.headers['x-user-must-change-password']);
   if (!Number.isSafeInteger(id) || id < 1 || !email || !name

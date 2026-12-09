@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Báo cáo tiến độ hệ thống HRM</title>
+<style>
+body{font-family:Arial,sans-serif;font-size:11pt;line-height:1.45;color:#222;margin:2cm}
+h1{text-align:center;color:#123b58;font-size:22pt}h2{color:#176fa8;border-bottom:1px solid #b9d5e5;padding-bottom:4px}
+h3{color:#1a5277}table{border-collapse:collapse;width:100%;margin:10px 0 18px}th,td{border:1px solid #9fb8c8;padding:7px;vertical-align:top}th{background:#dceef8;color:#123b58}
+code{background:#f1f3f5;padding:2px 4px}blockquote{background:#eef6fa;border-left:4px solid #176fa8;padding:10px}
+.cover{text-align:center;margin-top:80px}.small{color:#666}.flow{font-family:Consolas,monospace;background:#f5f7f9;padding:12px;white-space:pre-wrap}
+</style></head>
+<body>
+<div class="cover"><h1>BÁO CÁO TIẾN ĐỘ HỆ THỐNG HRM</h1><h2>Hệ thống quản lý nhân sự tích hợp trợ lý AI và xác minh khuôn mặt</h2><p class="small">Tài liệu mô tả chức năng, luồng hoạt động, điểm nổi bật và cách vận hành hệ thống.</p></div>
+
+<h2>1. Tổng quan</h2>
+<p>Hệ thống HRM hỗ trợ quản lý nhân viên, chấm công, nghỉ phép, tăng ca, tiền lương, báo cáo, thông báo, email khôi phục mật khẩu, trợ lý AI và xác minh khuôn mặt.</p>
+<p>Hệ thống được xây dựng theo kiến trúc nhiều service. Mỗi service phụ trách một nhóm nghiệp vụ và sở hữu cơ sở dữ liệu riêng.</p>
+<div class="flow">Trình duyệt → API Gateway :3000 → HRM Core :3100
+                                  ├→ Identity :3001
+                                  ├→ Employee :3002
+                                  ├→ Attendance :3003
+                                  ├→ Leave :3004
+                                  ├→ Payroll :3005
+                                  ├→ Face Service :3006
+                                  ├→ Email :3200
+                                  └→ Config :3300</div>
+
+<h2>2. Danh sách chức năng</h2>
+<table><tr><th>Nhóm</th><th>Chức năng</th><th>Người sử dụng</th></tr>
+<tr><td>Tài khoản</td><td>Đăng ký Admin đầu tiên, đăng nhập, đăng xuất, đổi mật khẩu, quên mật khẩu qua email, cấp mật khẩu tạm thời, bắt buộc đổi mật khẩu lần đầu.</td><td>Tất cả; Admin/HR quản lý tài khoản</td></tr>
+<tr><td>Bảo mật</td><td>Giới hạn đăng nhập sai, JWT, phân quyền, xác thực 2 lớp Authenticator cho Admin/HR.</td><td>Tất cả</td></tr>
+<tr><td>Nhân sự</td><td>Thêm, sửa, xóa, tìm kiếm, lọc, phân trang, import CSV, xuất CSV hồ sơ nhân viên.</td><td>HR/Admin</td></tr>
+<tr><td>Tổ chức</td><td>Quản lý phòng ban, chức danh và lịch sử thay đổi hồ sơ.</td><td>HR/Admin</td></tr>
+<tr><td>Chấm công</td><td>Check-in/check-out, bảng công tháng, sửa công, import dữ liệu máy chấm công, xác minh khuôn mặt.</td><td>Tất cả; HR/Admin sửa dữ liệu</td></tr>
+<tr><td>Nghỉ phép</td><td>Tạo đơn cả ngày/nửa ngày, theo dõi số dư, duyệt theo luồng Quản lý → HR, lọc và hủy đơn.</td><td>Nhân viên/Quản lý/HR</td></tr>
+<tr><td>Tăng ca</td><td>Tạo đề nghị, Quản lý duyệt, HR xác nhận, tính giờ tăng ca vào kỳ lương.</td><td>Nhân viên/Quản lý/HR</td></tr>
+<tr><td>Tiền lương</td><td>Thiết lập lương, tính công, tăng ca, bảo hiểm, thuế, thưởng, phạt, ứng lương, chốt kỳ, phiếu lương, CSV và PDF.</td><td>HR/Admin; nhân viên xem lương</td></tr>
+<tr><td>Báo cáo</td><td>Báo cáo nhân sự, chấm công, nghỉ phép và chi phí lương theo tháng/phòng ban.</td><td>HR/Admin</td></tr>
+<tr><td>Thông báo</td><td>Thông báo trong hệ thống và email nghiệp vụ.</td><td>Tất cả</td></tr></table>
+
+<h2>3. Luồng hoạt động website</h2>
+<h3>Đăng nhập</h3><p>Người dùng nhập email và mật khẩu. Identity Service kiểm tra mật khẩu đã băm, phát hành JWT. Gateway xác minh token rồi chuyển request đến Core, đồng thời gắn thông tin người dùng đã xác thực vào request.</p>
+<h3>Truy cập dữ liệu</h3><p>Trình duyệt chỉ giao tiếp với Gateway. Core điều phối các service chuyên môn qua API nội bộ; Gateway không đọc trực tiếp database.</p>
+<h3>Phân quyền</h3><ul><li>Nhân viên: xem dữ liệu cá nhân.</li><li>Quản lý: xem dữ liệu trong phạm vi phòng ban.</li><li>HR: quản lý nhân sự, chấm công, phép và lương.</li><li>Admin: toàn quyền hệ thống.</li></ul>
+
+<h2>4. Trợ lý AI HR</h2>
+<p>Chatbot hỗ trợ hỏi đáp dữ liệu HR bằng tiếng Việt tự nhiên. Chatbot dùng Ollama chạy local để phân loại câu hỏi và diễn đạt câu trả lời; dữ liệu nghiệp vụ được lấy từ các service thật.</p>
+<table><tr><th>Đối tượng</th><th>Có thể hỏi</th></tr>
+<tr><td>Nhân viên</td><td>Ngày công tháng này, số lần đi muộn, số ngày phép còn lại, ngày đã nghỉ, phiếu lương cá nhân và giải thích phiếu lương.</td></tr>
+<tr><td>Quản lý/HR/Admin</td><td>Tổng số nhân viên, danh sách nhân viên, tìm nhân viên, tổng hợp công, xếp hạng đi muộn/vắng, phòng ban, đơn nghỉ chờ duyệt, cảnh báo, tổng quỹ lương và so sánh quỹ lương.</td></tr></table>
+<p><b>Điểm mạnh:</b> hiểu câu hỏi tự nhiên, nhận biết tháng/năm, dùng dữ liệu thật và tôn trọng quyền hạn.</p>
+<p><b>Giới hạn:</b> hiện chủ yếu tra cứu/giải thích, chưa tạo đơn, duyệt đơn, check-in, sửa công, tạo tài khoản hoặc gửi email.</p>
+
+<h2>5. Xác minh khuôn mặt</h2>
+<h3>Đăng ký khuôn mặt</h3><p>Nhân viên đăng nhập và mở Kiosk. Trình duyệt chụp 3 ảnh JPEG gửi lên Core. Core chuyển ảnh cho Face Service để phát hiện khuôn mặt, tạo embedding, kiểm tra trùng và lưu mẫu đã mã hóa. HR/Admin phê duyệt mẫu trước khi sử dụng.</p>
+<h3>Check-in bằng khuôn mặt</h3><div class="flow">Đăng nhập → mở Kiosk → chụp 3 khung hình → Core xác định tài khoản
+→ Face Service tạo embedding → so sánh 1:1 với mẫu đã duyệt
+→ cấp proof ngắn hạn dùng một lần → Attendance ghi nhận check-in</div>
+<p><b>Điểm mạnh:</b> xác minh 1:1 đúng tài khoản, xử lý ở server, không gửi embedding từ trình duyệt, dùng 3 ảnh, mẫu được mã hóa, có HR/Admin phê duyệt, có giới hạn lần thử và proof chỉ dùng một lần.</p>
+<p><b>Giới hạn hiện tại:</b> chưa có active liveness hoàn chỉnh, chưa chống giả mạo ảnh/video ở mức nâng cao, chưa device binding; độ chính xác phụ thuộc camera, ánh sáng và model.</p>
+
+<h2>6. Email khôi phục mật khẩu</h2>
+<p>Người dùng nhập email → Identity tạo token reset → Email Service gửi qua Gmail SMTP → người dùng mở link → đặt mật khẩu mới. Token có hạn 30 phút, chỉ dùng một lần và database chỉ lưu token dạng hash.</p>
+
+<h2>7. Cách chạy hệ thống</h2>
+<ol><li>Cài Node.js phiên bản phù hợp và dependencies.</li><li>Cấu hình file <code>.env</code>, bao gồm JWT, token nội bộ, SMTP, APP_URL và cấu hình Face Service.</li><li>Đảm bảo Face Service có virtual environment và model ONNX.</li><li>Chạy tại thư mục <code>hrm-system</code>: <code>npm.cmd start</code>.</li><li>Mở trình duyệt tại <code>http://localhost:3000</code>.</li></ol>
+<p>Có thể dùng file <code>chay-rieng.bat</code> để chạy từng service. Không chạy đồng thời hai cách vì có thể trùng cổng hoặc lệch token nội bộ.</p>
+
+<h2>8. Đánh giá tiến độ</h2>
+<h3>Đã hoàn thành</h3><ul><li>Quản lý tài khoản, phân quyền và bảo mật.</li><li>Quản lý nhân viên, phòng ban, chức danh.</li><li>Chấm công, nghỉ phép, tăng ca và tính lương.</li><li>Báo cáo, thông báo và email khôi phục mật khẩu.</li><li>Trợ lý AI HR.</li><li>Kiến trúc service độc lập.</li><li>Xác minh khuôn mặt server-side.</li></ul>
+<h3>Cần phát triển thêm</h3><ul><li>Active liveness và chống giả mạo nâng cao.</li><li>Kiểm thử độ chính xác trên nhiều điều kiện thực tế.</li><li>Device binding.</li><li>Gửi phiếu lương qua email.</li><li>Upload hợp đồng/giấy tờ.</li><li>Reporting Service riêng.</li></ul>
+
+<h2>9. Nội dung thuyết trình ngắn</h2><blockquote>Hệ thống HRM của em quản lý toàn bộ quy trình nhân sự gồm nhân viên, chấm công, nghỉ phép, tăng ca, tính lương và báo cáo. Điểm nổi bật là kiến trúc nhiều service, phân quyền theo vai trò, trợ lý AI tra cứu dữ liệu bằng ngôn ngữ tự nhiên và xác minh khuôn mặt. Với khuôn mặt, hệ thống nhận ba khung hình, xử lý embedding ở server, so sánh 1:1 với mẫu đã được HR/Admin phê duyệt và cấp proof check-in ngắn hạn. Phần phát triển tiếp theo là active liveness và kiểm thử độ chính xác trong điều kiện thực tế.</blockquote>
+</body></html>

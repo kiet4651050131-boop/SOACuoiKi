@@ -187,7 +187,9 @@ export function createGateway(options: GatewayOptions = {}) {
     if (user) {
       headers['x-user-id'] = String(user.id);
       headers['x-user-email'] = user.email;
-      headers['x-user-name'] = user.name;
+      // HTTP headers must be ASCII-safe. Encode Vietnamese/non-ASCII names
+      // before forwarding them to Core; Core decodes this trusted header.
+      headers['x-user-name'] = `b64.${Buffer.from(user.name, 'utf8').toString('base64url')}`;
       headers['x-user-role'] = user.role;
       headers['x-user-must-change-password'] = String(user.must_change_password);
     }
