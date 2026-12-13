@@ -20,6 +20,22 @@ Backend: Node.js + NestJS (Express adapter) + TypeScript + SQLite (`node:sqlite`
 - Core áp dụng timeout `EMAIL_SERVICE_TIMEOUT_MS` cho email; các lệnh thông báo/audit dùng `NOTIFICATION_SERVICE_TIMEOUT_MS`, không chặn nghiệp vụ và ghi lỗi nếu gửi thất bại.
 - Core áp dụng `CONFIG_SERVICE_TIMEOUT_MS` khi gọi Config Service. Nếu service tạm ngừng, các phép tính nghiệp vụ tiếp tục dùng bản cache cuối cùng; API cấu hình trả lỗi 503 khi không thể liên lạc với service.
 - Gateway ghi đè `X-Forwarded-For` bằng địa chỉ client do Express xác định; Core chỉ tin header proxy từ loopback. Nếu đặt Nginx/Caddy trước Gateway, cấu hình `GATEWAY_TRUST_PROXY` theo đúng số hop hoặc subnet proxy tin cậy.
+
+## Tường lửa Gateway
+
+Gateway là cổng duy nhất mở ra ngoài và áp dụng lớp tường lửa ứng dụng trước khi chuyển tiếp `/api`:
+
+| Lớp | Giới hạn/chức năng |
+| --- | --- |
+| Blocklist và allowlist | Hỗ trợ IP/CIDR; allowlist được miễn rate limit và tự khóa nhưng vẫn qua WAF |
+| Phương thức và kích thước | Chỉ cho phép GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS; URL tối đa 2048 ký tự; body theo `Content-Length` tối đa 1MB, riêng `/api/kiosk` tối đa 2MB |
+| WAF | Giải mã URL tối đa 3 lần, phát hiện traversal, file nhạy cảm, SQLi, XSS, command injection, Log4Shell và User-Agent công cụ quét |
+| Rate limit | 600 request/60 giây mỗi IP; 30 request/60 giây cho endpoint xác thực; `/health` được bỏ qua |
+| Tự động khóa | Điểm vi phạm lưu trong RAM; đủ ngưỡng sẽ khóa IP tạm thời, có thể xem/gỡ qua endpoint Admin |
+
+Cấu hình bằng các biến `FIREWALL_*` trong `.env`: `FIREWALL_ENABLED`, `FIREWALL_WAF`, `FIREWALL_BLOCKLIST`, `FIREWALL_ALLOWLIST`, `FIREWALL_RATE_WINDOW_MS`, `FIREWALL_RATE_MAX`, `FIREWALL_AUTH_RATE_MAX`, `FIREWALL_BAN_THRESHOLD`, `FIREWALL_BAN_WINDOW_MS` và `FIREWALL_BAN_MINUTES`.
+
+Giới hạn cần lưu ý: WAF không đọc request body; CSP vẫn giữ `'unsafe-inline'` vì giao diện hiện có `onclick` nội tuyến; bộ đếm chỉ nằm trong RAM và mất khi Gateway khởi động lại. Khi đặt Gateway sau Nginx/Caddy, phải cấu hình `GATEWAY_TRUST_PROXY` đúng số hop hoặc subnet proxy tin cậy để nhận diện IP client chính xác.
 - Hợp đồng REST công khai được mô tả trong [`contracts/hrm-api.yaml`](./contracts/hrm-api.yaml) theo OpenAPI 3.1.
 - Hợp đồng nội bộ Core → Email/Notification Service được mô tả trong [`contracts/email-service.openapi.yaml`](./contracts/email-service.openapi.yaml).
 - Hợp đồng nội bộ Core → Config Service được mô tả trong [`contracts/config-service.openapi.yaml`](./contracts/config-service.openapi.yaml).

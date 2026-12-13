@@ -23,6 +23,9 @@ async function bootstrap() {
   const server = app.listen(port, host, () => {
     console.log(`HRM API Gateway listening at http://${host}:${port}`);
   });
+  server.headersTimeout = 20000;
+  server.requestTimeout = 60000;
+  server.keepAliveTimeout = 5000;
   return server;
 }
 

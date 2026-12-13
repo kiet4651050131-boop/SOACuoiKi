@@ -420,6 +420,10 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   ok(gatewayPage.status === 200 && gatewayPage.headers.get('content-type').includes('text/html'), 'Gateway serves frontend');
   const gatewayHealth = await fetch(gatewayBase + '/health');
   ok(gatewayHealth.status === 200 && (await gatewayHealth.json()).service === 'hrm-api-gateway', 'Gateway has independent health endpoint');
+  ok((await fetch(gatewayBase + '/')).headers.get('content-security-policy')?.includes("default-src 'self'"), 'Gateway sends Content-Security-Policy');
+  ok((await fetch(gatewayBase + '/api/employees?q=%3Cscript%3E')).status === 403, 'Gateway WAF blocks XSS in API path');
+  ok((await fetch(gatewayBase + '/.env')).status === 403, 'Gateway WAF blocks sensitive file probing');
+  ok((await fetch(gatewayBase + '/api/firewall/status')).status === 401, 'Firewall status requires authentication');
   const gatewayInternal = await fetch(gatewayBase + '/internal/v1/audit');
   ok(gatewayInternal.status === 404, 'Gateway does not expose internal service endpoints');
   const emailHealth = await fetch(process.env.EMAIL_SERVICE_URL + '/health');
@@ -542,6 +546,9 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
     }
     return result.d.token;
   };
+  const adminTokenForFirewall = await login('admin@cty.vn');
+  ok((await fetch(gatewayBase + '/api/firewall/status', { headers: { Authorization: `Bearer ${adminTokenForFirewall}` } })).status === 200,
+    'Admin can read firewall status');
   ok(L.csvCell('=1+1') === "'=1+1", 'CSV escape cong thuc spreadsheet');
 
   // Identity migrates existing credentials and owns subsequent account changes.

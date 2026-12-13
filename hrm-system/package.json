@@ -27,7 +27,8 @@
     "dev:payroll": "tsx watch src/payroll-main.ts",
     "seed:demo": "node scripts/seed-demo.js",
     "test:demo": "npm run build && node scripts/demo-scenario.test.js",
-    "test": "npm run build && node test.js"
+    "test:firewall": "npm run build && node scripts/firewall.test.js",
+    "test": "npm run build && node test.js && node scripts/firewall.test.js"
   },
   "engines": {
     "node": ">=22.13"

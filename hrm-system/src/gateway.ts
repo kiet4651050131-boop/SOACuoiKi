@@ -3,6 +3,8 @@ import type { Request, Response } from 'express';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { createFirewall, firewallOptionsFromEnv } from './firewall';
+import type { FirewallOptions } from './firewall';
 
 export interface GatewayOptions {
   coreServiceUrl?: string;
@@ -12,6 +14,7 @@ export interface GatewayOptions {
   identityTimeoutMs?: number;
   publicDir?: string;
   serviceUrls?: Record<string, string>;
+  firewall?: FirewallOptions;
 }
 
 interface IdentityUser {
@@ -72,9 +75,17 @@ export function createGateway(options: GatewayOptions = {}) {
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+      'Permissions-Policy': 'camera=(self), microphone=(), geolocation=(), payment=()',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Resource-Policy': 'same-origin',
     });
+    if ((_req as Request).secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    if ((_req as Request).path.startsWith('/api')) res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  const firewall = createFirewall(options.firewall ?? firewallOptionsFromEnv());
+  app.use(firewall.middleware);
 
   function isPublicAuthRoute(req: Request) {
     const route = req.path.replace(/\/+$/, '') || '/';
@@ -291,6 +302,32 @@ export function createGateway(options: GatewayOptions = {}) {
       }
     }));
     return res.json({ services: [{ name: 'gateway', status: 'up', latency_ms: 0 }, ...services], checked_at: new Date().toISOString(), request_id: requestId });
+  });
+  async function requireAdmin(req: Request, res: Response): Promise<boolean> {
+    const requestId = String(req.headers['x-request-id'] || '');
+    const match = /^Bearer (.+)$/.exec(req.headers.authorization || '');
+    if (!match) { res.status(401).json({ error: 'Chưa đăng nhập', request_id: requestId }); return false; }
+    try {
+      const user = await introspect(match[1], requestId);
+      if (user.role !== 'admin') { res.status(403).json({ error: 'Chỉ Admin được phép', request_id: requestId }); return false; }
+      return true;
+    } catch (error) {
+      if (error instanceof IdentityRejectedError) res.status(401).json({ error: error.message, request_id: requestId });
+      else res.status(503).json({ error: 'Dịch vụ xác thực tạm thời không khả dụng', code: 'IDENTITY_SERVICE_UNAVAILABLE', request_id: requestId });
+      return false;
+    }
+  }
+  app.get('/api/firewall/status', async (req, res) => {
+    if (await requireAdmin(req, res)) res.json(firewall.snapshot());
+  });
+  app.delete('/api/firewall/bans/:ip', async (req, res) => {
+    if (!(await requireAdmin(req, res))) return;
+    try {
+      if (!firewall.unban(req.params.ip)) return res.status(404).json({ error: 'Không tìm thấy IP bị khóa' });
+      return res.status(204).end();
+    } catch {
+      return res.status(400).json({ error: 'Địa chỉ IP không hợp lệ' });
+    }
   });
   app.use('/api', (req: Request, res: Response) => {
     void proxyApi(req, res).catch((error: unknown) => {
