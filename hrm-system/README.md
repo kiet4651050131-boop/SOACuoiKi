@@ -71,7 +71,7 @@ Lần chạy đầu tiên, màn hình đăng nhập có nút tạo **tài khoả
 
 ## Two-factor authentication (Admin/HR)
 
-Tạm thời, đăng nhập chưa yêu cầu xác thực hai lớp; Admin có thể đăng nhập bằng mật khẩu như trước. Phần thiết lập Authenticator sẽ được hoàn thiện và bật lại sau.
+Admin/HR có thể thiết lập Authenticator bằng QR. Khi tài khoản đã bật 2FA, đăng nhập đúng mật khẩu sẽ chuyển sang bước nhập mã TOTP 6 số hoặc mã khôi phục một lần; hệ thống chỉ cấp access token sau khi xác minh thành công.
 
 Thiết lập trong môi trường chạy:
 

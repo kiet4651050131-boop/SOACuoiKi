@@ -244,6 +244,14 @@ export class IdentityService implements OnModuleDestroy {
       throw new UnauthorizedException('Sai email hoặc mật khẩu');
     }
     this.loginFailures.delete(key);
+    const twofa = this.db.prepare('SELECT enabled FROM user_2fa WHERE user_id = ?').get(user.id) as { enabled: number } | undefined;
+    if (twofa?.enabled) {
+      return {
+        requires_2fa: true,
+        challenge_token: this.issueTwofaToken(user.id, 'challenge'),
+        user: this.publicUser(user),
+      };
+    }
     const token = this.issueAccessToken(user.id, ['pwd']);
     return {
       token,

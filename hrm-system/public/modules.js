@@ -98,12 +98,73 @@ function bars(list, fmtVal) {
 }
 
 /* ================= TỔNG QUAN ================= */
+function vDashSimple(d, attendanceMode, supplemental) {
+  var h = '', now = new Date(), hr = now.getHours();
+  var hello = hr < 11 ? 'Chào buổi sáng' : hr < 14 ? 'Chào buổi trưa' : hr < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
+  var dowName = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'][now.getDay()];
+  var sub = dowName + ', ' + dmy(d.today) + '/' + d.today.slice(0, 4) + (d.pending_for_me ? '. Có ' + d.pending_for_me + ' đơn nghỉ đang chờ bạn duyệt' : '');
+  var chk = '';
+  if (d.my_today) {
+    var t = d.my_today;
+    chk = '<div class="chk"><div><small>' + ico('clock') + 'Chấm công hôm nay</small><b>' +
+      (t.check_in ? 'Vào ' + t.check_in + (t.check_out ? ' · Ra ' + t.check_out : '') : 'Chưa check-in') + '</b></div>' +
+      (!t.check_in ? '<button class="btn acc" onclick="doCheck(\'check-in\')">Check-in</button>' :
+        !t.check_out ? '<button class="btn acc" onclick="doCheck(\'check-out\')">Check-out</button>' : '<span class="tag t-ok">Đã xong hôm nay</span>') + '</div>';
+  }
+  if (attendanceMode.mode !== 'emergency' && chk) chk = chk.replace(/<button class="btn acc"[^>]*>[^<]*<\/button>/, '<button class="btn acc" onclick="go(\'kiosk\')">Quét khuôn mặt</button>');
+  if (attendanceMode.mode === 'emergency') h += '<div class="card simple-emergency"><b>Đang bật chế độ chấm công khẩn cấp</b><p class="mut">Bạn có thể chấm công bằng tay trong thời gian được Admin cho phép.</p></div>';
+  h += '<div class="hero"><div><h1>' + hello + ', ' + esc(me.name.trim().split(/\s+/).pop()) + '</h1><p>' + esc(sub) + '</p>' + (chk || '') + '</div></div>';
+
+  var k = '';
+  if (me.role === 'manager' && d.headcount !== undefined) {
+    k += kpi('Nhân sự', d.headcount, '', 'people') + kpi('Đi làm hôm nay', d.present_today, '', 'check') + kpi('Nghỉ phép hôm nay', d.on_leave_today, '', 'leave') + kpi('Mới vào 30 ngày', d.new_hires_30d, '', 'spark');
+    k += kpi('Đơn chờ tôi duyệt', d.pending_for_me, '', 'doc');
+  }
+  if (d.my_leave) k += kpi('Phép năm còn lại', d.my_leave.remaining, 'đã dùng ' + d.my_leave.used + ' / ' + d.my_leave.quota, 'leave') + kpi('Đơn của tôi đang chờ', d.my_pending, '', 'hourglass');
+  if (k) h += '<div class="kpis">' + k + '</div>';
+
+  var today = d.today || new Date().toISOString().slice(0, 10);
+  if (me.role === 'employee' && d.my_leave) {
+    var monthSummary = supplemental.summary || {}, credited = Number(monthSummary.present || 0) + Number(monthSummary.paid_leave || 0), standard = Number(monthSummary.std_days || 0), progress = standard ? Math.min(100, Math.round(credited / standard * 100)) : 0;
+    h += '<div class="dash-grid"><section class="dash-panel"><h2>Chấm công tháng ' + thisMonth() + '</h2><div class="mut">' + credited + ' / ' + standard + ' ngày công được ghi nhận</div><div class="dash-progress"><i style="width:' + progress + '%"></i></div><div class="dash-stats"><div class="dash-stat"><b>' + Number(monthSummary.present || 0) + '</b><small>Ngày đi làm</small></div><div class="dash-stat"><b>' + Number(monthSummary.paid_leave || 0) + '</b><small>Nghỉ có lương</small></div><div class="dash-stat"><b>' + Number(monthSummary.absent || 0) + '</b><small>Ngày vắng</small></div></div></section><section class="dash-panel"><h2>Lối tắt</h2><div class="dash-shortcuts"><button class="dash-shortcut" onclick="go(\'att\')">' + ico('clock') + 'Bảng công</button><button class="dash-shortcut" onclick="go(\'leave\')">' + ico('leave') + 'Đơn nghỉ phép</button><button class="dash-shortcut" onclick="go(\'overtime\')">' + ico('clock') + 'Đề nghị tăng ca</button><button class="dash-shortcut" onclick="go(\'pay\')">' + ico('pay') + 'Phiếu lương</button></div></section></div>';
+    var myToday = d.my_today || {};
+    h += '<div class="simple-extra-grid"><section class="simple-info-card"><h2>Ngày của tôi</h2><div class="simple-metric-list">' +
+      '<div class="simple-metric-row"><span>Giờ vào</span><strong>' + esc(myToday.check_in || 'Chưa ghi nhận') + '</strong></div>' +
+      '<div class="simple-metric-row"><span>Giờ ra</span><strong>' + esc(myToday.check_out || 'Chưa ghi nhận') + '</strong></div>' +
+      '<div class="simple-metric-row"><span>Phép năm còn lại</span><strong>' + fmt(d.my_leave.remaining || 0) + ' ngày</strong></div>' +
+      '</div></section><section class="simple-info-card"><h2>Tóm tắt tháng này</h2><div class="simple-metric-list">' +
+      '<div class="simple-metric-row"><span>Ngày công</span><strong>' + fmt(monthSummary.present || 0) + '</strong></div>' +
+      '<div class="simple-metric-row"><span>Nghỉ có lương</span><strong>' + fmt(monthSummary.paid_leave || 0) + '</strong></div>' +
+      '<div class="simple-metric-row"><span>Ngày vắng</span><strong>' + fmt(monthSummary.absent || 0) + '</strong></div>' +
+      '</div></section></div>';
+  } else if (me.role === 'manager') {
+    var pendingLeave = supplemental[0].filter(function (row) { return row.can_decide; }).map(function (row) { return { type: 'Nghỉ phép', name: row.name, description: row.from_date + (row.to_date !== row.from_date ? ' → ' + row.to_date : ''), href: 'leave', date: row.from_date }; });
+    var pendingOvertime = supplemental[1].filter(function (row) { return row.can_decide; }).map(function (row) { return { type: 'Tăng ca', name: row.name, description: row.date + ' · ' + row.hours + ' giờ', href: 'overtime', date: row.date }; });
+    var pendingRows = pendingLeave.concat(pendingOvertime).sort(function (a, b) { return a.date.localeCompare(b.date); }).slice(0, 5), pendingCount = pendingLeave.length + pendingOvertime.length;
+    h += '<div class="dash-grid"><section class="dash-panel"><h2>Cần bạn xử lý <span class="mut">(' + pendingCount + ')</span></h2>' + (pendingRows.length ? '<div class="dash-list">' + pendingRows.map(function (row) { return '<div class="dash-row"><div class="dash-row-main"><b>' + esc(row.type) + ' · ' + esc(row.name) + '</b><small>' + esc(row.description) + '</small></div><button class="btn g s" onclick="go(\'' + row.href + '\')">Mở</button></div>'; }).join('') + '</div>' : '<p class="mut">Hiện không có đơn nghỉ hoặc tăng ca cần bạn duyệt.</p>') + '</section><section class="dash-panel"><h2>Truy cập nhanh</h2><div class="dash-shortcuts"><button class="dash-shortcut" onclick="go(\'att\')">' + ico('clock') + 'Bảng chấm công</button><button class="dash-shortcut" onclick="go(\'leave\')">' + ico('leave') + 'Đơn nghỉ phép</button><button class="dash-shortcut" onclick="go(\'overtime\')">' + ico('clock') + 'Đơn tăng ca</button><button class="dash-shortcut" onclick="go(\'emps\')">' + ico('people') + 'Hồ sơ nhân viên</button></div></section></div>';
+    var approvedLeaves = supplemental[0].filter(function (row) { return row.status === 'Đã duyệt' && row.to_date >= today; }).sort(function (a, b) { return a.from_date.localeCompare(b.from_date); }).slice(0, 4);
+    var notRecorded = Math.max(0, Number(d.headcount || 0) - Number(d.present_today || 0) - Number(d.on_leave_today || 0));
+    h += '<div class="simple-extra-grid"><section class="simple-info-card"><h2>Đội nhóm hôm nay</h2><div class="simple-metric-list">' +
+      '<div class="simple-metric-row"><span>Đã ghi nhận đi làm</span><strong>' + fmt(d.present_today || 0) + ' / ' + fmt(d.headcount || 0) + '</strong></div>' +
+      '<div class="simple-metric-row"><span>Đi muộn</span><strong class="simple-warning">' + fmt(d.late_today || 0) + '</strong></div>' +
+      '<div class="simple-metric-row"><span>Chưa ghi nhận</span><strong>' + fmt(notRecorded) + '</strong></div>' +
+      '</div></section><section class="simple-info-card"><h2>Lịch nghỉ sắp tới</h2>' +
+      (approvedLeaves.length ? approvedLeaves.map(function (row) { return '<div class="simple-item"><span><b>' + esc(row.name) + '</b><small>' + esc(row.type || 'Nghỉ phép') + '</small></span><strong>' + esc(row.from_date) + (row.to_date !== row.from_date ? ' → ' + esc(row.to_date) : '') + '</strong></div>'; }).join('') : '<p class="mut">Chưa có lịch nghỉ đã duyệt sắp tới.</p>') +
+      '</section></div>';
+  }
+  $('v').className = 'dashboard-simple';
+  $('v').innerHTML = h || '<p class="mut">Chưa có dữ liệu.</p>';
+  startDashboardClock();
+  animateDashboardCounters();
+}
+
 async function vDash() {
   var d = await api('/dashboard'), h = '';
   var attendanceMode = await api('/attendance-mode').catch(function () { return { mode: 'face_required', reason: '', until: null }; });
   var supplemental = me.role === 'employee'
     ? await api('/attendance/month?month=' + thisMonth()).then(function(rows){return rows[0]?api('/attendance/month/'+rows[0].employee_id+'?month='+thisMonth()):{summary:{},days:[]}})
     : await Promise.all([api('/leave'), api('/overtime')]);
+  if (me.role === 'employee' || me.role === 'manager') return vDashSimple(d, attendanceMode, supplemental);
   var now = new Date(), hr = now.getHours();
   var hello = hr < 11 ? 'Chào buổi sáng' : hr < 14 ? 'Chào buổi trưa' : hr < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
   var dowName = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'][now.getDay()];
@@ -172,6 +233,7 @@ async function vDash() {
   if (d.payroll_trend) {
     h += '<div class="card payroll-card"><h2>Quỹ lương thực nhận (các kỳ đã chốt)<span class="chart-legend"><i class="pay-legend positive"></i>Thực nhận <i class="pay-legend negative"></i>Âm</span></h2>' + payrollColumns(d.payroll_trend) + '</div>';
   }
+  $('v').className = (me.role === 'admin' || me.role === 'hr') ? '' : 'dashboard-simple';
   $('v').innerHTML = h || '<p class="mut">Chưa có dữ liệu.</p>';startDashboardClock();animateDashboardCounters();
 }
 async function doCheck(k) { try { await api('/attendance/' + k, 'POST'); toast(k==='check-in'?'Đã check-in thành công':'Đã check-out thành công','success'); render(); } catch (e) { fail(e); } }
