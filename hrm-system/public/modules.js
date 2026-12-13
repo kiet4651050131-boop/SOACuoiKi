@@ -9,26 +9,92 @@ var attM = thisMonth(), attEmp = null, attQ = '', attDept = '', attPage = 1, lvS
 
 var kioskStream = null, kioskReady = false, kioskCapturingFrames = false, kioskActionName = '', kioskSession = 0;
 var kioskEnrollFrames = [];
+var dashboardClockTimer = null;
 function resetViews() { attEmp = null; payOpen = null; kioskStop(); }
-function kpi(label, val, sub, icon) { return '<div class="kpi"><span class="ki">' + ico(icon || 'doc') + '</span><div class="v">' + val + '</div><small>' + label + '</small>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; }
+function kpi(label, val, sub, icon) { var n=Number(val)||0;return '<div class="kpi"><div class="kpi-head"><span class="ki">' + ico(icon || 'doc') + '</span><span class="kpi-trend neutral">— Cập nhật</span></div><div class="v" data-count="'+n+'">' + fmt(n) + '</div><small>' + label + '</small>' + (sub ? '<small>' + sub + '</small>' : '') + '<svg class="kpi-spark" viewBox="0 0 96 24" aria-hidden="true"><polyline points="0,18 16,16 30,18 45,10 60,13 77,7 96,9"></polyline></svg></div>'; }
+function animateDashboardCounters(){document.querySelectorAll('#v .kpi [data-count]').forEach(function(el){var target=Number(el.getAttribute('data-count'))||0,start=0,t0=performance.now();function step(now){var p=Math.min(1,(now-t0)/500),e=1-Math.pow(1-p,3);el.textContent=fmt(Math.round(start+(target-start)*e));if(p<1)requestAnimationFrame(step)}requestAnimationFrame(step)})}
+function updateDashboardClock(){var el=$('dashboardClock');if(el)el.textContent=new Date().toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}
+function startDashboardClock(){if(dashboardClockTimer)clearInterval(dashboardClockTimer);updateDashboardClock();dashboardClockTimer=setInterval(updateDashboardClock,1000)}
+function attendanceHeatmap(days,month){var rows=days||[];if(!rows.length)return '<div class="empty-state heatmap-empty"><div class="empty-art">·</div><p>Chưa có dữ liệu chấm công</p><small>Hệ thống sẽ hiển thị lịch sau khi có ngày công.</small></div>';return '<div class="heatmap-head"><span>Thấp</span><i class="heatmap-legend low"></i><i class="heatmap-legend mid"></i><i class="heatmap-legend high"></i><span>Cao</span></div><div class="heatmap-grid" aria-label="Lịch chấm công tháng '+esc(month)+'">'+rows.map(function(day){var s=String(day.status||''),level=/Đi làm/.test(s)&&!/muộn/.test(s)?'high':/muộn|Thiếu/.test(s)?'mid':/Nghỉ phép/.test(s)?'leave':/Vắng/.test(s)?'bad':'low';return '<div class="heat-cell '+level+'" title="'+esc(day.date+' · '+(day.status||'Chưa ghi nhận'))+'"><span>'+esc(String(Number(day.date.slice(-2))))+'</span></div>'}).join('')+'</div><div class="heatmap-caption">'+esc(month)+' · Màu đậm hơn thể hiện ngày công tốt hơn</div>'}
 function doughnutChart(data,total){
- var colors=['var(--ok)','var(--wa)','var(--pri)','var(--bd)'],sum=data.reduce(function(s,x){return s+x.value},0),at=0;
- var stops=data.map(function(item,i){var start=at;at+=sum?item.value/sum*100:0;return colors[i]+' '+start+'% '+at+'%'}).join(',');
- return '<div class="donut-wrap"><div class="donut" role="img" aria-label="Tình hình chấm công hôm nay" style="background:'+(sum?'conic-gradient('+stops+')':'var(--bd)')+'"><div class="donut-center">'+total+'<small>nhân sự</small></div></div><div class="donut-legend">'+data.map(function(item,i){return '<span><i class="legend-dot" style="background:'+colors[i]+'"></i>'+esc(item.name)+'<b>'+item.value+'</b></span>'}).join('')+'</div></div>';
+ var colors=['var(--ok)','var(--wa)','var(--pri)','var(--bd)'],sum=data.reduce(function(s,x){return s+Number(x.value||0)},0),denom=Math.max(Number(total)||0,sum),circ=301.59,gap=3,offset=0;
+ var segments=data.map(function(item,i){var value=Number(item.value||0),arc=denom?value/denom*(circ-gap*data.length):0,html='<circle class="attendance-segment" cx="60" cy="60" r="48" stroke="'+colors[i]+'" stroke-dasharray="'+arc.toFixed(2)+' '+circ+'" stroke-dashoffset="-'+offset.toFixed(2)+'"></circle>';offset+=arc+gap;return html}).join('');
+ var empty=sum===Number(data[data.length-1]&&data[data.length-1].value||0)&&sum>0;
+ var legend=data.map(function(item,i){var value=Number(item.value||0),percent=denom?Math.round(value/denom*100):0;return '<div class="simple-legend-row"><i style="background:'+colors[i]+'"></i><span>'+esc(item.name)+'</span><b>'+fmt(value)+'</b><small>'+percent+'%</small></div>'}).join('');
+ return '<div class="simple-attendance"><div class="simple-donut"><svg viewBox="0 0 120 120" role="img" aria-label="Tình hình chấm công hôm nay"><circle class="attendance-ring-track" cx="60" cy="60" r="48"></circle>'+segments+'</svg><div class="attendance-ring-center"><strong>'+fmt(total)+'</strong><span>nhân sự</span></div></div><div class="simple-attendance-info"><h3>'+ (empty?'Chưa có lượt check-in':'Hôm nay')+'</h3><p>'+(empty?'Nhân viên hãy check-in để cập nhật dữ liệu.':'Tổng quan trạng thái chấm công hiện tại.')+'</p><div class="simple-legend">'+legend+'</div></div></div>';
 }
-function payrollColumns(data){
- var max=Math.max.apply(null,data.map(function(item){return Number(item.net)||0}).concat([1]));
- return '<div class="columns" role="img" aria-label="Biến động quỹ lương thực nhận">'+data.map(function(item){var value=Number(item.net)||0;return '<div class="column" title="'+esc(item.month)+': '+fmt(value)+'"><b>'+fmt(value)+'</b><i style="height:'+Math.max(3,Math.round(value/max*100))+'%"></i><span>'+esc(item.month.slice(5))+'</span></div>'}).join('')+'</div>';
+function legacyPayrollColumns(data){
+ if(!data||!data.length)return '<div class="payroll-empty"><svg viewBox="0 0 120 80" aria-hidden="true"><rect x="18" y="42" width="16" height="20" rx="3"></rect><rect x="52" y="28" width="16" height="34" rx="3"></rect><rect x="86" y="50" width="16" height="12" rx="3"></rect><path d="M10 63h100"></path></svg><b>Chưa có dữ liệu quỹ lương</b><span>Chốt kỳ lương đầu tiên để xem biểu đồ</span></div>';
+ var values=data.map(function(item){return Number(item.net)||0}),rawMin=Math.min.apply(null,values.concat([0])),rawMax=Math.max.apply(null,values.concat([0])),rawRange=Math.max(rawMax-rawMin,1),rough=rawRange/5,power=Math.pow(10,Math.floor(Math.log10(rough))),normalized=rough/power,niceFactor=normalized<=1?1:normalized<=2?2:normalized<=2.5?2.5:normalized<=5?5:10,stepValue=niceFactor*power,minValue=Math.floor(rawMin/stepValue)*stepValue,maxValue=Math.ceil(rawMax/stepValue)*stepValue,range=maxValue-minValue||1,ticks=[];
+ for(var tick=minValue;tick<=maxValue+stepValue*.01;tick+=stepValue)ticks.push(tick);
+ var h=300,top=24,bottom=264,plotHeight=bottom-top,w=Math.max(760,data.length*180),left=24,right=w-20,cell=(right-left)/data.length,zeroY=top+(maxValue/range)*plotHeight,barWidth=Math.max(44,Math.min(56,cell*.25));
+ var grid=ticks.map(function(tick){var y=top+(maxValue-tick)/range*plotHeight,isZero=Math.abs(tick)<.001;return '<line class="pay-grid-line'+(isZero?' zero':'')+'" x1="0" y1="'+y.toFixed(2)+'" x2="'+w+'" y2="'+y.toFixed(2)+'"></line>'}).join('');
+ var axis=ticks.reverse().map(function(tick){var label=Math.abs(tick)>=1000000?(tick/1000000).toLocaleString('vi-VN',{maximumFractionDigits:1})+' tr':fmt(tick);return '<span style="top:'+((maxValue-tick)/range*plotHeight+top)+'px">'+esc(label)+'</span>'}).join('');
+ var points=[],marks=data.map(function(item,i){var value=Number(item.net)||0,x=left+cell*(i+.5),y=value>=0?zeroY-(value/range*plotHeight):zeroY,height=Math.abs(value)/range*plotHeight,month=String(item.month||''),label=month.length>=7?'Tháng '+month.slice(5,7):month,shortValue=(Math.abs(value)/1000000).toLocaleString('vi-VN',{maximumFractionDigits:1})+' tr',prev=i?values[i-1]:0,change=prev?((value-prev)/Math.abs(prev)*100):null,changeText=change===null?'Kỳ đầu tiên':(change>=0?'+':'')+Math.round(change)+'% so với kỳ trước';points.push({x:x,y:value>=0?y:zeroY-height,value:value});var path=value>=0?'M '+(x-barWidth/2)+' '+(y+8)+' Q '+(x-barWidth/2)+' '+y+' '+(x-barWidth/2+8)+' '+y+' L '+(x+barWidth/2-8)+' '+y+' Q '+(x+barWidth/2)+' '+y+' '+(x+barWidth/2)+' '+(y+8)+' L '+(x+barWidth/2)+' '+zeroY+' L '+(x-barWidth/2)+' '+zeroY+' Z':'M '+(x-barWidth/2)+' '+zeroY+' L '+(x+barWidth/2)+' '+zeroY+' L '+(x+barWidth/2)+' '+(zeroY+height-8)+' Q '+(x+barWidth/2)+' '+(zeroY+height)+' '+(x+barWidth/2-8)+' '+(zeroY+height)+' L '+(x-barWidth/2+8)+' '+(zeroY+height)+' Q '+(x-barWidth/2)+' '+(zeroY+height)+' '+(x-barWidth/2)+' '+(zeroY+height-8)+' Z';var tipY=value>=0?Math.max(4,y-62):Math.min(h-70,zeroY+height+12);return '<g class="simple-column"><path class="pay-bar '+(value<0?'negative':'positive')+'" d="'+path+'"><title>'+esc(label+': '+fmt(value)+' đ')+'</title></path><text class="pay-value" x="'+x+'" y="'+(value>=0?y-10:zeroY+height+18)+'">'+(value<0?'-':'')+shortValue+'</text>'+(value<0?'<text class="pay-negative-note" x="'+x+'" y="'+(zeroY+height+31)+'">Cần kiểm tra</text>':'')+'<text class="pay-month" x="'+x+'" y="289">'+esc(label)+'</text><g class="pay-tooltip"><rect x="'+(x-86)+'" y="'+tipY+'" width="172" height="48" rx="8"></rect><path d="M '+(x-6)+' '+(value>=0?tipY+48:tipY)+' l 6 6 6 -6"></path><text x="'+x+'" y="'+(tipY+19)+'">'+esc(label)+'</text><text x="'+x+'" y="'+(tipY+36)+'">'+esc(fmt(value)+' đ · '+changeText)+'</text></g><rect class="pay-hit-area" x="'+(x-cell/2)+'" y="0" width="'+cell+'" height="300"></rect></g>'}).join('');
+ var trend=points.map(function(point,i){return(i?'L ':'M ')+point.x.toFixed(1)+' '+point.y.toFixed(1)}).join('');
+ return '<div class="payroll-chart"><div class="payroll-frame"><div class="payroll-yaxis">'+axis+'</div><div class="payroll-scroll"><svg viewBox="0 0 '+w+' '+h+'" style="'+(data.length>6?'width:'+w+'px;':'')+'" role="img" aria-label="Quỹ lương thực nhận theo kỳ"><defs><linearGradient id="payPositiveGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2d9cdb"></stop><stop offset="100%" stop-color="#1a73b8"></stop></linearGradient></defs>'+grid+'<line class="pay-zero-line" x1="0" y1="'+zeroY+'" x2="'+w+'" y2="'+zeroY+'"></line><path class="pay-trend" d="'+trend+'"></path>'+marks+'</svg></div></div><div class="payroll-caption"><span><i class="pay-legend positive"></i>Thực nhận</span><span><i class="pay-legend negative"></i>Âm / bất thường</span><label><input type="checkbox" checked onchange="this.closest(\'.payroll-chart\').classList.toggle(\'trend-off\',!this.checked)"> Đường xu hướng</label></div></div>';
+}
+function payrollColumns(data) {
+ if (!data || !data.length) return '<div class="payroll-empty"><svg viewBox="0 0 120 80" aria-hidden="true"><rect x="18" y="42" width="16" height="20" rx="3"></rect><rect x="52" y="28" width="16" height="34" rx="3"></rect><rect x="86" y="50" width="16" height="12" rx="3"></rect><path d="M10 63h100"></path></svg><b>Chưa có dữ liệu quỹ lương</b><span>Chốt kỳ lương đầu tiên để xem biểu đồ</span></div>';
+ var values = data.map(function (item) { return Number(item.net) || 0; });
+ var rawMin = Math.min.apply(null, values.concat([0]));
+ var rawMax = Math.max.apply(null, values.concat([0]));
+ var rawRange = Math.max(rawMax - rawMin, 1);
+ var roughStep = rawRange / 4;
+ var power = Math.pow(10, Math.floor(Math.log10(roughStep)));
+ var normalized = roughStep / power;
+ var factor = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10;
+ var step = factor * power;
+ var minValue = Math.floor(rawMin / step) * step;
+ var maxValue = Math.ceil(rawMax / step) * step;
+ if (minValue === maxValue) maxValue = minValue + step;
+ var range = maxValue - minValue;
+ var h = 300, top = 24, bottom = 264, plotHeight = bottom - top;
+ var w = Math.max(760, data.length * 180), left = 22, right = w - 22;
+ var cell = (right - left) / data.length;
+ var zeroY = top + (maxValue / range) * plotHeight;
+ var barWidth = Math.min(56, Math.max(44, cell * .25));
+ var ticks = [];
+ for (var tick = minValue; tick <= maxValue + step * .01; tick += step) ticks.push(tick);
+ function axisLabel(value) {
+   if (Math.abs(value) >= 1000000) return (value / 1000000).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' tr';
+   return fmt(value);
+ }
+ var grid = ticks.map(function (tick) {
+   var y = top + (maxValue - tick) / range * plotHeight;
+   return '<line class="pay-grid-line' + (Math.abs(tick) < .001 ? ' zero' : '') + '" x1="0" y1="' + y.toFixed(2) + '" x2="' + w + '" y2="' + y.toFixed(2) + '"></line>';
+ }).join('');
+ var axis = ticks.slice().reverse().map(function (tick) {
+   var y = top + (maxValue - tick) / range * plotHeight;
+   return '<span style="top:' + y.toFixed(2) + 'px">' + esc(axisLabel(tick)) + '</span>';
+ }).join('');
+ var marks = data.map(function (item, index) {
+   var value = Number(item.net) || 0;
+   var x = left + cell * (index + .5);
+   var height = Math.abs(value) / range * plotHeight;
+   var y = value >= 0 ? zeroY - height : zeroY;
+   var month = String(item.month || '');
+   var label = month.length >= 7 ? 'Tháng ' + month.slice(5, 7) : month;
+   var shortValue = (Math.abs(value) / 1000000).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' tr';
+   var x1 = x - barWidth / 2, x2 = x + barWidth / 2;
+   var path = value >= 0
+     ? 'M ' + x1 + ' ' + (y + 8) + ' Q ' + x1 + ' ' + y + ' ' + (x1 + 8) + ' ' + y + ' L ' + (x2 - 8) + ' ' + y + ' Q ' + x2 + ' ' + y + ' ' + x2 + ' ' + (y + 8) + ' L ' + x2 + ' ' + zeroY + ' L ' + x1 + ' ' + zeroY + ' Z'
+     : 'M ' + x1 + ' ' + zeroY + ' L ' + x2 + ' ' + zeroY + ' L ' + x2 + ' ' + (y + height - 8) + ' Q ' + x2 + ' ' + (y + height) + ' ' + (x2 - 8) + ' ' + (y + height) + ' L ' + (x1 + 8) + ' ' + (y + height) + ' Q ' + x1 + ' ' + (y + height) + ' ' + x1 + ' ' + (y + height - 8) + ' Z';
+   var valueY = value >= 0 ? Math.max(15, y - 9) : Math.min(h - 42, y + height + 17);
+   return '<g class="simple-column"><path class="pay-bar ' + (value < 0 ? 'negative' : 'positive') + '" d="' + path + '"><title>' + esc(label + ': ' + fmt(value) + ' đ') + '</title></path><text class="pay-value" x="' + x + '" y="' + valueY + '">' + (value < 0 ? '-' : '') + shortValue + '</text>' + (value < 0 ? '<text class="pay-negative-note" x="' + x + '" y="' + (valueY + 14) + '">Cần kiểm tra</text>' : '') + '<text class="pay-month" x="' + x + '" y="289">' + esc(label) + '</text></g>';
+ }).join('');
+ return '<div class="payroll-chart"><div class="payroll-frame"><div class="payroll-yaxis">' + axis + '</div><div class="payroll-scroll"><svg viewBox="0 0 ' + w + ' ' + h + '" style="' + (data.length > 6 ? 'width:' + w + 'px;' : '') + '" role="img" aria-label="Quỹ lương thực nhận theo kỳ"><defs><linearGradient id="payPositiveGradientSimple" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2d9cdb"></stop><stop offset="100%" stop-color="#1a73b8"></stop></linearGradient></defs>' + grid + '<line class="pay-zero-line" x1="0" y1="' + zeroY.toFixed(2) + '" x2="' + w + '" y2="' + zeroY.toFixed(2) + '"></line>' + marks + '</svg></div></div><div class="payroll-caption"><span><i class="pay-legend positive"></i>Thực nhận</span><span><i class="pay-legend negative"></i>Âm / bất thường</span></div></div>';
 }
 function stTag(s) {
   var c = { 'Đã duyệt': 't-ok', 'Chờ duyệt': 't-wa', 'Chờ quản lý': 't-wa', 'Chờ HR': 't-wa', 'Từ chối': 't-bad', 'Đã hủy': 't-off', 'Đã chốt': 't-ok', 'Nháp': 't-wa' }[s];
   return '<span class="tag ' + (c || '') + '">' + esc(s) + '</span>';
 }
 function bars(list, fmtVal) {
-  var max = Math.max.apply(null, list.map(function (x) { return x.v; }).concat([1]));
+  var max = Math.max.apply(null, list.map(function (x) { return x.v; }).concat([1])), total = list.reduce(function (sum, x) { return sum + Number(x.v || 0); }, 0);
   return list.map(function (x) {
-    return '<div class="brow"><span class="bl">' + esc(x.n) + '</span><span class="trk"><i style="width:' + Math.max(3, Math.round(x.v / max * 100)) + '%"></i></span><b>' + (fmtVal ? fmtVal(x.v) : x.v) + '</b></div>';
-  }).join('');
+    var percent = total ? Math.round(Number(x.v || 0) / total * 100) : 0;
+    return '<div class="brow"><span class="bl">' + esc(x.n) + '<small>' + percent + '% tổng số</small></span><span class="trk"><i style="width:' + Math.max(3, Math.round(x.v / max * 100)) + '%"></i></span><b>' + (fmtVal ? fmtVal(x.v) : x.v) + '</b></div>';
+  }).join('') + (list.length === 1 && list[0].n === 'Chưa phân bổ' ? '<p class="mut">Hãy gán phòng ban cho nhân viên để theo dõi chi tiết hơn.</p>' : '');
 }
 
 /* ================= TỔNG QUAN ================= */
@@ -36,7 +102,7 @@ async function vDash() {
   var d = await api('/dashboard'), h = '';
   var attendanceMode = await api('/attendance-mode').catch(function () { return { mode: 'face_required', reason: '', until: null }; });
   var supplemental = me.role === 'employee'
-    ? await api('/attendance/month?month=' + thisMonth())
+    ? await api('/attendance/month?month=' + thisMonth()).then(function(rows){return rows[0]?api('/attendance/month/'+rows[0].employee_id+'?month='+thisMonth()):{summary:{},days:[]}})
     : await Promise.all([api('/leave'), api('/overtime')]);
   var now = new Date(), hr = now.getHours();
   var hello = hr < 11 ? 'Chào buổi sáng' : hr < 14 ? 'Chào buổi trưa' : hr < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
@@ -51,12 +117,13 @@ async function vDash() {
         : !t.check_out ? '<button class="btn acc" onclick="doCheck(\'check-out\')">Check-out</button>' : '<span class="tag t-ok">Đã xong hôm nay</span>') + '</div>';
   }
   if (me.role !== 'admin' && me.role !== 'hr' && attendanceMode.mode !== 'emergency' && chk) {
-    chk = chk.replace(/<button class="btn acc"[^>]*>[^<]*<\/button>/, '<button class="btn acc" onclick="go(\'kiosk\')">Kiosk khuôn mặt</button>');
+    chk = chk.replace(/<button class="btn acc"[^>]*>[^<]*<\/button>/, '<button class="btn acc" onclick="go(\'kiosk\')">Quét khuôn mặt</button>');
   }
   if (me.role !== 'admin' && me.role !== 'hr' && attendanceMode.mode === 'emergency') {
     h += '<div class="card" style="border-left:4px solid var(--wa);margin-bottom:12px"><b>Đang bật chế độ chấm công khẩn cấp</b><p class="mut">Bạn có thể chấm công bằng tay trong thời gian được Admin cho phép. Bản ghi sẽ được đánh dấu để HR rà soát.</p></div>';
   }
-  h += '<div class="hero"><div><h1>' + hello + ', ' + esc(me.name.trim().split(/\s+/).pop()) + '</h1><p>' + esc(sub) + '</p>' + (chk || '') + '</div></div>';
+  var totalPeople=Math.max(0,Number(d.headcount||0)),checkedIn=Math.min(totalPeople,Math.max(0,Number(d.present_today||0))),ratio=totalPeople?Math.round(checkedIn/totalPeople*100):0,circ=263.89;
+  h += '<section class="hero"><div class="hero-copy"><div class="eyebrow">'+esc(ROLES[me.role]||'HRM')+' · HÔM NAY</div><h1>' + hello + ', ' + esc(me.name.trim().split(/\s+/).pop()) + '</h1><p>' + esc(sub) + '</p>' + (chk || '') + '</div><div class="hero-side"><div class="hero-clock"><span class="hero-clock-label">Giờ hiện tại</span><strong id="dashboardClock">--:--:--</strong></div><div class="hero-progress"><svg viewBox="0 0 100 100" role="img" aria-label="Tỷ lệ đi làm hôm nay"><circle class="progress-track" cx="50" cy="50" r="42"></circle><circle class="progress-value" cx="50" cy="50" r="42" stroke-dasharray="'+(circ*ratio/100).toFixed(2)+' '+circ+'"></circle></svg><div><strong>'+ratio+'%</strong><span>'+checkedIn+'/'+totalPeople+' đi làm</span></div></div></div></section>';
   var k = '';
   if (d.headcount !== undefined) {
     k += kpi('Nhân sự', d.headcount, '', 'people') + kpi('Đi làm hôm nay', d.present_today, '', 'check') + kpi('Nghỉ phép hôm nay', d.on_leave_today, '', 'leave') + kpi('Mới vào 30 ngày', d.new_hires_30d, '', 'spark');
@@ -65,10 +132,10 @@ async function vDash() {
   if (d.my_leave) k += kpi('Phép năm còn lại', d.my_leave.remaining, 'đã dùng ' + d.my_leave.used + ' / ' + d.my_leave.quota, 'leave') + kpi('Đơn của tôi đang chờ', d.my_pending, '', 'hourglass');
   if (k) h += '<div class="kpis">' + k + '</div>';
   if(me.role==='employee'&&d.my_leave){
-    var monthSummary=supplemental[0]||{}, credited=Number(monthSummary.present||0)+Number(monthSummary.paid_leave||0), standard=Number(monthSummary.std_days||0);
+    var monthSummary=supplemental.summary||{}, credited=Number(monthSummary.present||0)+Number(monthSummary.paid_leave||0), standard=Number(monthSummary.std_days||0);
     var progress=standard?Math.min(100,Math.round(credited/standard*100)):0;
     h+='<div class="dash-grid"><section class="dash-panel"><h2>Chấm công tháng '+thisMonth()+'</h2>'+
-      '<div class="mut">'+credited+' / '+standard+' ngày công được ghi nhận</div><div class="dash-progress"><i style="width:'+progress+'%"></i></div>'+
+      '<div class="mut">'+credited+' / '+standard+' ngày công được ghi nhận</div><div class="dash-progress"><i style="width:'+progress+'%"></i></div><div class="heatmap-title"><b>Lịch chấm công tháng</b><span>'+progress+'% hoàn thành</span></div>'+attendanceHeatmap(supplemental.days,thisMonth())+
       '<div class="dash-stats"><div class="dash-stat"><b>'+Number(monthSummary.present||0)+'</b><small>Ngày đi làm</small></div>'+
       '<div class="dash-stat"><b>'+Number(monthSummary.paid_leave||0)+'</b><small>Nghỉ có lương</small></div>'+
       '<div class="dash-stat"><b>'+Number(monthSummary.absent||0)+'</b><small>Ngày vắng</small></div></div></section>'+
@@ -78,12 +145,13 @@ async function vDash() {
       '<button class="dash-shortcut" onclick="go(&quot;overtime&quot;)">'+ico('clock')+'Đề nghị tăng ca</button>'+
       '<button class="dash-shortcut" onclick="go(&quot;pay&quot;)">'+ico('pay')+'Phiếu lương</button></div></section></div>';
   }else if(me.role!=='employee'){
-    var pendingLeave=supplemental[0].filter(function(row){return row.can_decide}).map(function(row){return{type:'Nghỉ phép',name:row.name,description:row.from_date+(row.to_date!==row.from_date?' → '+row.to_date:''),href:'leave',date:row.from_date}});
-    var pendingOvertime=supplemental[1].filter(function(row){return row.can_decide}).map(function(row){return{type:'Tăng ca',name:row.name,description:row.date+' · '+row.hours+' giờ',href:'overtime',date:row.date}});
+    var pendingLeave=supplemental[0].filter(function(row){return row.can_decide}).map(function(row){return{type:'Nghỉ phép',name:row.name,description:row.from_date+(row.to_date!==row.from_date?' → '+row.to_date:''),href:'leave',date:row.from_date,id:row.id}});
+    var pendingOvertime=supplemental[1].filter(function(row){return row.can_decide}).map(function(row){return{type:'Tăng ca',name:row.name,description:row.date+' · '+row.hours+' giờ',href:'overtime',date:row.date,id:row.id}});
     var pendingRows=pendingLeave.concat(pendingOvertime).sort(function(a,b){return a.date.localeCompare(b.date)}).slice(0,5);
     var pendingCount=pendingLeave.length+pendingOvertime.length;
-    h+='<div class="dash-grid"><section class="dash-panel"><h2>Cần bạn xử lý <span class="mut">('+pendingCount+(pendingCount>=500?'+':'')+')</span></h2>'+
-      (pendingRows.length?'<div class="dash-list">'+pendingRows.map(function(row){return'<div class="dash-row"><div class="dash-row-main"><b>'+esc(row.type)+' · '+esc(row.name)+'</b><small>'+esc(row.description)+'</small></div><button class="btn g s" onclick="go(&quot;'+row.href+'&quot;)">Mở</button></div>'}).join('')+'</div>':'<p class="mut">Hiện không có đơn nghỉ hoặc tăng ca cần bạn duyệt.</p>')+
+    h+='<div class="role-pulse"><div><span class="role-pulse-label">Đội nhóm hôm nay</span><strong>'+fmt(d.present_today||0)+' <small>/ '+fmt(d.headcount||0)+' đi làm</small></strong></div><div class="pulse-item"><i class="pulse-dot late"></i><span>Đi muộn</span><b>'+fmt(d.late_today||0)+'</b></div><div class="pulse-item"><i class="pulse-dot leave"></i><span>Nghỉ phép</span><b>'+fmt(d.on_leave_today||0)+'</b></div></div>';
+    h+='<div class="dash-grid"><section class="dash-panel inbox-panel"><h2>Cần bạn xử lý <span class="mut">('+pendingCount+(pendingCount>=500?'+':'')+')</span></h2>'+
+      (pendingRows.length?'<div class="dash-list">'+pendingRows.map(function(row){var leaveRow=row.href==='leave';return'<div class="dash-row inbox-row"><div class="inbox-avatar">'+avatar(row.name)+'</div><div class="dash-row-main"><span class="inbox-type '+(leaveRow?'leave':'overtime')+'">'+esc(row.type)+'</span><b>'+esc(row.name)+'</b><small>'+esc(row.description)+'</small></div><div class="dash-actions">'+(leaveRow?'<button class="btn s inbox-approve" onclick="lvOk('+row.id+')">Duyệt</button><button class="btn r s" onclick="lvNo('+row.id+')">Từ chối</button>':'<button class="btn s inbox-approve" onclick="otDecide('+row.id+',\'approve\')">Duyệt</button><button class="btn r s" onclick="otDecide('+row.id+',\'reject\')">Từ chối</button>')+'</div></div>'}).join('')+'</div>':'<div class="empty-state"><div class="empty-art">✓</div><p>Hộp thư đã sạch.</p><small>Không có đơn nào cần bạn xử lý.</small></div>')+
       '</section><section class="dash-panel"><h2>Truy cập nhanh</h2><div class="dash-shortcuts">'+
       '<button class="dash-shortcut" onclick="go(&quot;att&quot;)">'+ico('clock')+'Bảng chấm công</button>'+
       '<button class="dash-shortcut" onclick="go(&quot;leave&quot;)">'+ico('leave')+'Đơn nghỉ phép</button>'+
@@ -101,10 +169,10 @@ async function vDash() {
       {name:'Đi làm đúng giờ',value:onTime},{name:'Đi muộn',value:late},{name:'Nghỉ phép',value:leave},{name:'Chưa ghi nhận',value:notRecorded}
     ],d.headcount)+'</div>';
   }
-  if (d.payroll_trend && d.payroll_trend.length) {
-    h += '<div class="card"><h2>Quỹ lương thực nhận (các kỳ đã chốt)</h2>' + payrollColumns(d.payroll_trend) + '</div>';
+  if (d.payroll_trend) {
+    h += '<div class="card payroll-card"><h2>Quỹ lương thực nhận (các kỳ đã chốt)<span class="chart-legend"><i class="pay-legend positive"></i>Thực nhận <i class="pay-legend negative"></i>Âm</span></h2>' + payrollColumns(d.payroll_trend) + '</div>';
   }
-  $('v').innerHTML = h || '<p class="mut">Chưa có dữ liệu.</p>';
+  $('v').innerHTML = h || '<p class="mut">Chưa có dữ liệu.</p>';startDashboardClock();animateDashboardCounters();
 }
 async function doCheck(k) { try { await api('/attendance/' + k, 'POST'); toast(k==='check-in'?'Đã check-in thành công':'Đã check-out thành công','success'); render(); } catch (e) { fail(e); } }
 
@@ -163,7 +231,7 @@ function kioskSetStatus(text, ok) {
 async function kioskStart(action) {
   var consent = $('kioskConsent');
   if (!consent || !consent.checked) { toast('Bạn cần đồng ý xử lý hình ảnh trong phiên hiện tại','error'); return; }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { kioskSetStatus('Trình duyệt không cho phép truy cập camera. Hãy dùng HTTPS hoặc localhost.', false); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { kioskSetStatus('Trình duyệt chưa hỗ trợ camera. Hãy cấp quyền camera hoặc thử lại trên thiết bị khác.', false); return; }
   try {
     kioskStop(); kioskActionName = action;
     if (action === 'enroll') {
@@ -180,8 +248,8 @@ async function kioskStart(action) {
     if (session !== kioskSession) return;
     kioskReady = true;
     kioskSetStatus(action === 'enroll'
-      ? 'Camera sẵn sàng. Chụp đúng 3 ảnh JPEG để gửi HR duyệt.'
-      : 'Camera sẵn sàng. Máy chủ sẽ xác minh 3 ảnh JPEG khi bạn tiếp tục.', true);
+      ? 'Camera sẵn sàng. Hãy chụp đủ 3 ảnh rõ mặt để gửi HR duyệt.'
+      : 'Camera sẵn sàng. Bạn có thể tiếp tục xác minh khuôn mặt.', true);
   } catch (e) {
     if (session === kioskSession) {
       kioskStop();
@@ -221,7 +289,7 @@ async function kioskPunch() {
   try {
     var challenge = await api('/kiosk/challenge', 'POST', { action: kioskActionName });
     if (session !== kioskSession) return;
-    kioskSetStatus('Đang chụp và gửi 3 ảnh JPEG để máy chủ xác minh...', false);
+    kioskSetStatus('Đang chụp và xác minh khuôn mặt...', false);
     var frames = await kioskCaptureThreeFrames();
     if (session !== kioskSession) return;
     var verified = await api('/kiosk/verify', 'POST', {
@@ -695,7 +763,7 @@ async function showHistory(employeeId) {
 
 /* ================= LUỒNG ĐĂNG KÝ KHUÔN MẶT CÓ HR DUYỆT ================= */
 function faceStatusText(status, open, requiresReenrollment) {
-  if (requiresReenrollment) return 'Cần đăng ký lại theo mô hình mới';
+  if (requiresReenrollment) return 'Cần đăng ký lại theo quy trình mới';
   if (status === 'approved' && open) return 'Đã duyệt · đã được HR mở quyền đăng ký lại';
   return ({ pending: 'Chờ HR duyệt', approved: 'Đã duyệt', rejected: 'Bị từ chối', re_enroll_pending: 'Chờ HR duyệt yêu cầu đăng ký lại', not_registered: 'Chưa đăng ký' }[status] || 'Chưa đăng ký');
 }
@@ -719,7 +787,7 @@ function kioskCaptureSample() {
     capture().then(function () {
       kioskCapturingFrames = false;
       var counter = $('kioskSampleCount'); if (counter) counter.textContent = kioskEnrollFrames.length;
-      kioskSetStatus('Đã chụp 3 ảnh. Face Service sẽ tự trích xuất và kiểm tra khuôn mặt.', true);
+      kioskSetStatus('Đã chụp đủ 3 ảnh. Hệ thống sẽ kiểm tra khuôn mặt trước khi gửi HR.', true);
     }).catch(function (error) {
       kioskCapturingFrames = false;
       kioskEnrollFrames = [];
@@ -781,10 +849,10 @@ async function vKiosk() {
     ? '<div class="bar" style="margin-top:18px"><button class="btn' + (punchAction === 'check-out' ? ' g' : '') + '" onclick="kioskStart(\'' + punchAction + '\')">' +
       (punchAction === 'check-in' ? 'Check-in' : 'Check-out') + '</button></div><button class="btn acc" onclick="kioskPunch()" style="width:100%;margin-top:8px">Xác minh & chấm công</button>'
     : '';
-  var h = '<div class="card"><h2>Đăng ký khuôn mặt & chấm công</h2><p class="mut">Face Service xác minh khuôn mặt phía máy chủ. Trình duyệt chỉ gửi 3 ảnh JPEG trong phiên hiện tại; không gửi embedding. Nhận diện dựa trên khuôn mặt, không dựa quần áo/phông nền. Ảnh đăng ký được mã hóa tạm để HR đối chiếu rồi xóa; mẫu khuôn mặt được mã hóa khi lưu.</p>' +
+  var h = '<div class="card"><h2>Đăng ký khuôn mặt & chấm công</h2><p class="mut">Bạn chỉ cần chụp 3 ảnh rõ mặt trong một lần đăng ký. Hệ thống dùng khuôn mặt để xác minh, không dựa vào quần áo hoặc phông nền. Ảnh đăng ký được bảo vệ trong quá trình HR đối chiếu và mẫu khuôn mặt được mã hóa khi lưu.</p>' +
     '<p>Trạng thái hiện tại: <strong>' + esc(statusText) + '</strong></p>' + (faceState.rejection_reason ? '<div class="err">Lý do từ chối: ' + esc(faceState.rejection_reason) + '</div>' : '') +
     '<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;align-items:start"><div><video id="kioskVideo" muted playsinline style="width:100%;max-height:420px;background:#102938;border-radius:16px;object-fit:cover"></video><div id="kioskStatus" class="mut" style="margin-top:10px">Chưa mở camera.</div></div><div>' +
-    '<label style="display:flex;gap:8px;align-items:flex-start"><input id="kioskConsent" type="checkbox" style="width:auto;margin-top:5px"><span>Tôi đồng ý gửi 3 ảnh JPEG lên máy chủ nội bộ để xử lý dữ liệu khuôn mặt.</span></label>' +
+    '<label style="display:flex;gap:8px;align-items:flex-start"><input id="kioskConsent" type="checkbox" style="width:auto;margin-top:5px"><span>Tôi đồng ý gửi 3 ảnh khuôn mặt lên hệ thống nội bộ để xác minh chấm công.</span></label>' +
     '<p class="mut">' + esc(attendanceMessage) + '</p>' + punchControls +
     (captureAllowed ? '<button class="btn g" onclick="kioskStart(\'enroll\')" style="width:100%;margin-top:8px">Mở camera đăng ký</button><button class="btn g" onclick="kioskCaptureSample()" style="width:100%;margin-top:8px">Chụp 3 ảnh (<span id="kioskSampleCount">0</span>/3)</button><button class="btn" onclick="kioskEnroll()" style="width:100%;margin-top:8px">Gửi hồ sơ chờ HR duyệt</button>' : '') +
     (faceState.status === 'approved' ? '<button class="btn g" onclick="kioskRequestReEnroll(' + Number(faceState.employee_id) + ')" style="width:100%;margin-top:8px">Yêu cầu đăng ký lại</button>' : '') +
@@ -809,7 +877,7 @@ async function vKiosk() {
               ? '<button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Tạm khóa mẫu trùng</button>'
               : '<span class="mut">—</span>';
       return '<div class="li"><span><strong>' + esc(face.employee.code + ' · ' + face.employee.name) + '</strong><small class="mut">' +
-        esc(faceStatusText(face.status, false, false)) + ' · phiên bản ' + face.version +
+        esc(faceStatusText(face.status, false, false)) + ' · đã cập nhật ' + face.version +
         '</small>' + duplicateWarning + '</span><span>' + image + ' ' + actions + '</span></div>';
     }).join('');
     $('v').innerHTML += '<div class="card" style="margin-top:16px"><h2>Danh sách khuôn mặt <span class="tag t-wa">' +

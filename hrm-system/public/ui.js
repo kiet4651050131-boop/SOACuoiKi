@@ -62,6 +62,22 @@ function scene(dark) {
     '</svg>';
 }
 
+/* Minh họa dashboard dữ liệu, tránh cảm giác ảnh stock/AI và giữ nhẹ khi tải trang. */
+function dataScene(dark) {
+  return '<svg class="scene scene-data" viewBox="0 0 440 280" role="img" aria-label="Bảng điều khiển quản lý nhân sự">' +
+    '<defs><linearGradient id="scenePanel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".98"></stop><stop offset="1" stop-color="#dff3fc" stop-opacity=".95"></stop></linearGradient><linearGradient id="sceneBar" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#8bd6f5"></stop><stop offset="1" stop-color="#2c95cf"></stop></linearGradient></defs>' +
+    '<circle cx="350" cy="72" r="83" fill="#65c5eb" fill-opacity=".12"></circle><circle cx="350" cy="72" r="57" fill="none" stroke="#b9e8f8" stroke-opacity=".28"></circle>' +
+    '<path d="M0 245c66-35 127-37 188-17 71 23 132 5 252-42v94H0z" fill="#d6effa"></path><path d="M0 263c78-34 142-19 211-4 71 15 138-1 229-31v52H0z" fill="#8ccbe8"></path>' +
+    '<g transform="translate(43 44) rotate(-4 132 84)" filter="drop-shadow(0 14px 18px rgba(8,48,73,.16))">' +
+      '<rect width="264" height="166" rx="16" fill="url(#scenePanel)"></rect><rect x="20" y="20" width="74" height="8" rx="4" fill="#1c5575" fill-opacity=".85"></rect><rect x="20" y="37" width="45" height="6" rx="3" fill="#78a5ba" fill-opacity=".65"></rect>' +
+      '<rect x="20" y="64" width="104" height="78" rx="10" fill="#eaf7fc"></rect><path d="M34 121h75M34 121V80" stroke="#a6c9d9" stroke-width="2"></path><path d="M39 111l17-18 15 9 22-28 16 12" fill="none" stroke="#2187bd" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path><circle cx="93" cy="74" r="5" fill="#f0b95b"></circle>' +
+      '<rect x="144" y="64" width="100" height="34" rx="10" fill="#fff"></rect><circle cx="162" cy="81" r="9" fill="#d8f1fb"></circle><path d="m158 81 3 3 6-7" fill="none" stroke="#2187bd" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path><rect x="179" y="75" width="48" height="6" rx="3" fill="#9db8c7"></rect>' +
+      '<rect x="144" y="108" width="100" height="34" rx="10" fill="#fff"></rect><rect x="158" y="120" width="18" height="12" rx="4" fill="#65c5eb"></rect><rect x="184" y="118" width="43" height="6" rx="3" fill="#b2cbd6"></rect><rect x="184" y="128" width="28" height="5" rx="2.5" fill="#d5e4ea"></rect>' +
+    '</g>' +
+    '<circle cx="30" cy="202" r="5" fill="#f5d487"></circle><circle cx="389" cy="182" r="7" fill="#d9f1fb"></circle><path d="M365 205l4 8 8 4-8 4-4 8-4-8-8-4 8-4z" fill="#fff" fill-opacity=".9"></path>' +
+    '</svg>';
+}
+
 /* Avatar chữ cái đầu, mỗi người một màu pastel cố định theo tên */
 function avc(s) { var h = 0; s = String(s || ''); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h % 6; }
 function initial(name) { return String(name || '?').trim().split(/\s+/).pop().charAt(0).toUpperCase(); }
