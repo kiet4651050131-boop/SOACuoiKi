@@ -143,6 +143,13 @@ router.post('/faces/:employeeId/re-enroll-request', wrap(async (req, res) => {
     method: 'POST',
     body: { user_id: req.user.id, reason },
   });
+  const reviewers = await usersByRoles(['admin', 'hr']);
+  reviewers.forEach((user) => notifyUser(
+    user.id,
+    'Yêu cầu đăng ký lại khuôn mặt',
+    `${req.user.email} yêu cầu đăng ký lại khuôn mặt. Lý do: ${reason}`,
+    '/kiosk',
+  ));
   audit(req.user, `Yêu cầu đăng ký lại khuôn mặt ${employee.code || employee.id}`);
   res.status(201).json(result);
 }));
@@ -160,6 +167,8 @@ router.put('/faces/:employeeId', need('admin', 'hr'), wrap(async (req, res) => {
   const status = String(req.body?.status || '');
   if (status === 'reopen') {
     const result = await callFaceService(`/internal/v1/profiles/${employeeId}/reopen`, { method: 'PUT' });
+    const account = targetEmployee ? await userByEmail(targetEmployee.email) : null;
+    if (account) notifyUser(account.id, 'Đã mở đăng ký lại khuôn mặt', 'Bạn có thể chụp và gửi mẫu khuôn mặt mới để HR/Admin duyệt.', '/kiosk');
     audit(req.user, `Mở quyền đăng ký lại khuôn mặt #${employeeId}`);
     return res.json(result);
   }
@@ -176,6 +185,8 @@ router.put('/faces/:employeeId', need('admin', 'hr'), wrap(async (req, res) => {
     },
   });
   if (status === 'approved') {
+    const account = targetEmployee ? await userByEmail(targetEmployee.email) : null;
+    if (account) notifyUser(account.id, 'Khuôn mặt mới đã được duyệt', 'Mẫu khuôn mặt mới đã được cập nhật và có thể dùng để chấm công.', '/kiosk');
     audit(req.user, `Duyệt khuôn mặt #${employeeId}; ảnh đại diện đã xóa`);
     return res.json({ ok: true, status: APPROVED });
   }

@@ -10,6 +10,7 @@ router.get('/status', wrap(async (_req, res) => {
 router.post('/forgot-password', wrap(async (req, res) => {
   const result = await callIdentityService('/internal/v1/auth/forgot-password', {
     method: 'POST',
+    timeoutEnv: 'IDENTITY_PASSWORD_RESET_TIMEOUT_MS',
     body: { email: (req.body || {}).email, ip: req.ip },
   });
   res.json(result);

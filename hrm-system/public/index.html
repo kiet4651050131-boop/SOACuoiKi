@@ -146,6 +146,12 @@ label{display:block;font-size:13px;font-weight:500;color:var(--mut);margin:14px 
 .ni.on .ic .f{fill-opacity:.35}
 .me{margin-top:12px;padding:12px;border-radius:16px;background:rgba(255,255,255,.07)}
 .me-profile{display:flex;align-items:center;gap:10px;width:100%;padding:4px;border:0;border-radius:10px;background:none;color:inherit;text-align:left;cursor:pointer;transition:background .15s}
+.me-head{display:flex;align-items:center;gap:6px;min-width:0}
+.me-head .me-profile{flex:1;min-width:0}
+.profile-notify{position:relative;display:grid;place-items:center;width:32px;height:32px;flex:none;border:1px solid rgba(255,255,255,.16);border-radius:9px;background:rgba(255,255,255,.08);color:var(--side-tx);cursor:pointer}
+.profile-notify:hover{background:rgba(255,255,255,.18);color:#fff}
+.profile-notify .ico{width:17px;height:17px}
+.profile-notify .notify-badge{border-color:var(--side)}
 .me-profile:hover,.me-profile.on{background:rgba(255,255,255,.1)}
 .me-profile:focus-visible{outline:2px solid #75C8F1;outline-offset:4px}
 .me-t{display:flex;align-items:center;gap:10px;min-width:0}
@@ -161,6 +167,16 @@ label{display:block;font-size:13px;font-weight:500;color:var(--mut);margin:14px 
 .main{max-width:1120px;margin:0 auto;padding:32px 36px 56px}
 .ph{margin-bottom:22px}.ph h1{font-size:30px;font-weight:600;margin:0}.ph .mut{margin-top:2px}
 .mbar{display:none}
+.topbar{display:flex;justify-content:flex-end;align-items:center;min-height:34px;margin-bottom:4px}
+.notify-bell{position:relative;display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--bd);border-radius:12px;background:var(--card);color:var(--tx);cursor:pointer;box-shadow:0 4px 12px rgba(31,91,129,.08)}
+.notify-bell:hover{color:var(--pri);border-color:var(--pri)}
+.notify-bell .ico{width:19px;height:19px}
+.notify-badge{position:absolute;right:-4px;top:-5px;min-width:17px;height:17px;padding:0 4px;display:grid;place-items:center;border:2px solid var(--bg);border-radius:999px;background:var(--bad);color:#fff;font-size:10px;font-weight:800;line-height:1}
+.topbar,.hero .notify-bell{display:none}
+.hero .notify-bell{position:absolute;right:22px;top:18px;background:rgba(255,255,255,.94);color:#123b58;border-color:rgba(255,255,255,.65);z-index:3}
+.hero .notify-bell:hover{color:var(--pri);background:#fff}
+.dashboard-simple .hero .notify-bell{right:18px;top:16px}
+.sb.collapsed~.ct .main{max-width:none;margin:0;padding-left:32px;padding-right:32px}
 .scrim{display:none}
 @media (max-width:900px){
 .sb{transform:translateX(-100%)}.sb.open{transform:none;box-shadow:0 0 60px rgba(0,0,0,.4)}
@@ -359,7 +375,7 @@ tr:hover td{background:color-mix(in srgb,var(--pri) 3%,transparent)}
 .sb.collapsed .sb-toggle .ico{transform:rotate(180deg)}
 .sb.collapsed .nv-group-label,.sb.collapsed .ni-label,.sb.collapsed .me-t,.sb.collapsed .me-hint,.sb.collapsed .me-a{display:none}
 .sb.collapsed .ni{justify-content:center;padding-left:0;padding-right:0}
-.sb.collapsed .me{padding:8px}.sb.collapsed .me-profile{justify-content:center}
+.sb.collapsed .me{padding:8px}.sb.collapsed .me-head{flex-direction:column;gap:6px}.sb.collapsed .me-profile{justify-content:center}.sb.collapsed .profile-notify{width:30px;height:30px}
 .ct{margin-left:272px;transition:margin-left .2s ease}
 .sb.collapsed~.ct{margin-left:76px}
 @media(max-width:900px){.sb{width:272px}.sb.collapsed{width:272px}.sb.collapsed~.ct{margin-left:0}.sb-toggle{display:none}}
@@ -388,6 +404,13 @@ tr:hover td{background:color-mix(in srgb,var(--pri) 3%,transparent)}
 .dashboard-simple .hero p{color:#62788b;font-size:13px}
 .dashboard-simple .hero-side{display:none}
 .dashboard-simple .hero .chk{margin-top:12px;border:1px solid var(--bd);background:#fff;box-shadow:none}
+.dashboard-simple .hero{min-height:218px;margin-bottom:16px;padding:28px 30px;border:0;border-radius:18px;background:radial-gradient(circle at 78% 15%,rgba(95,194,245,.28),transparent 30%),linear-gradient(135deg,#0d3049 0%,#125579 52%,#176fa8 100%);color:#f5fbff;box-shadow:0 16px 36px rgba(13,48,73,.16)}
+.dashboard-simple .hero:after{display:block}
+.dashboard-simple .hero>div:first-child{max-width:650px}
+.dashboard-simple .hero h1{color:#fff;font-size:30px;font-weight:700}
+.dashboard-simple .hero p{color:#c4e4f3;font-size:13px}
+.dashboard-simple .hero-side{display:flex}
+.dashboard-simple .hero .chk{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.96);color:var(--tx);box-shadow:0 12px 25px rgba(0,0,0,.12)}
 .dashboard-simple .kpis{grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-bottom:14px}
 .dashboard-simple .kpi{min-height:112px;padding:14px;border-radius:10px;box-shadow:none}
 .dashboard-simple .kpi:nth-child(4n+1){background:linear-gradient(135deg,color-mix(in srgb,#2d9cdb 10%,var(--card)),var(--card) 70%);border-left-color:#2d9cdb}
@@ -490,7 +513,7 @@ function allowedViews(role){
  if(role==='admin')return core.concat(['reports','alerts','notifications','emps','org','cfg','users','logs']);
  if(role==='hr')return core.concat(['reports','alerts','notifications','emps','org','cfg','logs']);
  if(role==='manager')return core.concat(['reports','notifications','emps']);
- return core;
+ return core.concat(['notifications']);
 }
 function nameOf(l,id){var x=l.find(function(i){return i.id===id});return x?x.name:'-'}
 async function api(p,m,b){
@@ -601,7 +624,7 @@ function sidebarToggle(){
 async function render(){
  var labels={dash:'Tổng quan',att:'Chấm công',kiosk:'Quét khuôn mặt',leave:'Nghỉ phép',overtime:'Tăng ca',pay:mng()?'Bảng lương':'Phiếu lương',assistant:'Trợ lý HR',reports:'Báo cáo',alerts:'Cảnh báo',notifications:'Thông báo',emps:me.role==='employee'?'Hồ sơ của tôi':'Nhân viên',org:'Cơ cấu tổ chức',cfg:'Cấu hình',users:'Tài khoản',logs:'Nhật ký thao tác'};
  var tabs=allowedViews(me.role).map(function(key){return[key,labels[key]]});
- var navGroups=[['Nghiệp vụ',['dash','att','kiosk','leave','overtime','pay','emps']],['Quản trị',['reports','alerts','notifications','org','cfg','users','logs']]];
+ var navGroups=[['Nghiệp vụ',['dash','att','kiosk','leave','overtime','pay','emps']],['Quản trị',['reports','alerts','org','cfg','users','logs']]];
  var tabByKey={};tabs.forEach(function(t){tabByKey[t[0]]=t});
  var sbCollapsed=false;try{sbCollapsed=localStorage.getItem('hrm_sidebar_collapsed')==='1'}catch(e){}
  var navHtml=navGroups.map(function(group){var items=group[1].filter(function(key){return tabByKey[key]}).map(function(key){var t=tabByKey[key];return '<button class="ni'+(t[0]===view?' on':'')+'" onclick="go(\''+t[0]+'\')" title="'+esc(t[1])+'"><span class="ic">'+ico(NAVICON[t[0]])+'</span><span class="ni-label">'+esc(t[1])+'</span></button>'}).join('');return items?'<div class="nv-group"><div class="nv-group-label">'+group[0]+'</div>'+items+'</div>':''}).join('');
@@ -610,15 +633,23 @@ async function render(){
  var cur=tabs.filter(function(t){return t[0]===view})[0]||(view==='profile'?['profile','Hồ sơ cá nhân']:tabs[0]);
    $('app').innerHTML='<aside class="sb'+(sbCollapsed?' collapsed':'')+'" id="sb">'+brand('Quản lý nhân sự')+'<button class="sb-toggle" onclick="sidebarToggle()" title="Thu gọn/mở rộng sidebar" aria-label="Thu gọn hoặc mở rộng sidebar">'+ico('menu')+'</button>'+
     '<nav class="nv">'+navHtml+'</nav>'+
-  '<div class="me"><button class="me-profile'+(view==='profile'?' on':'')+'" onclick="go(\'profile\')" aria-label="Mở hồ sơ cá nhân"><span>'+avatar(me.name)+'</span><span class="me-t"><span style="min-width:0"><b>'+esc(me.name)+'</b><span class="r">'+ROLES[me.role]+'</span></span></span></button><span class="me-hint">'+ico('profile')+'Hồ sơ cá nhân</span>'+
+  '<div class="me"><div class="me-head"><button class="me-profile'+(view==='profile'?' on':'')+'" onclick="go(\'profile\')" aria-label="Mở hồ sơ cá nhân"><span>'+avatar(me.name)+'</span><span class="me-t"><span style="min-width:0"><b>'+esc(me.name)+'</b><span class="r">'+ROLES[me.role]+'</span></span></span></button><button class="profile-notify" id="notifyBell" onclick="go(\'notifications\')" aria-label="Mở thông báo" title="Thông báo">'+ico('bell')+'</button></div><span class="me-hint">'+ico('profile')+'Hồ sơ cá nhân</span>'+
  '<div class="me-a"><button onclick="pwModal()">'+ico('lock')+'Mật khẩu</button><button onclick="logout()">'+ico('out')+'Thoát</button></div></div></aside>'+
  '<div class="scrim" id="scrim" onclick="navToggle(false)"></div>'+
- '<div class="ct"><div class="mbar"><button class="mb" onclick="navToggle(true)" aria-label="Mở menu">'+ico('menu')+'</button>'+brand()+'</div>'+
- '<div class="main"><div id="ph">'+(view==='dash'?'':'<div class="ph"><h1>'+cur[1]+'</h1></div>')+'</div><div id="v"><p class="mut">Đang tải...</p></div></div></div>';
+ '<div class="ct"><div class="mbar"><button class="mb" onclick="navToggle(true)" aria-label="Mở menu">'+ico('menu')+'</button>'+brand()+'</div>'+ 
+ '<div class="main">'+(view==='dash'?'':'<div class="topbar"><button class="notify-bell" id="notifyBell" onclick="go(\'notifications\')" aria-label="Mở thông báo" title="Thông báo">'+ico('bell')+'</button></div>')+'<div id="ph">'+(view==='dash'?'':'<div class="ph"><h1>'+cur[1]+'</h1></div>')+'</div><div id="v"><p class="mut">Đang tải...</p></div></div></div>';
  renderAssistantWidget();
- try{[depts,poss]=await Promise.all([api('/departments'),api('/positions')]);await({dash:vDash,att:vAtt,kiosk:vKiosk,leave:vLeave,overtime:vOvertime,pay:vPay,assistant:vAssistant,reports:vReports,alerts:vAlerts,notifications:vNotifications,cfg:vCfg,emps:vEmps,profile:vProfile,org:vOrg,users:vUsers,logs:vLogs})[view]()}
+ try{[depts,poss]=await Promise.all([api('/departments'),api('/positions')]);await({dash:vDash,att:vAtt,	kiosk:vKiosk,leave:vLeave,overtime:vOvertime,pay:vPay,assistant:vAssistant,reports:vReports,alerts:vAlerts,notifications:vNotifications,cfg:vCfg,emps:vEmps,profile:vProfile,org:vOrg,users:vUsers,logs:vLogs})[view]();refreshNotificationBell()}
  catch(e){if(e.message!=='401')$('v').innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
 function navToggle(o){var a=$('sb'),b=$('scrim');if(a)a.classList.toggle('open',o);if(b)b.classList.toggle('open',o)}
+async function refreshNotificationBell(){
+ try{
+  var result=await api('/notifications'), button=$('notifyBell');
+  if(!button)return;
+  button.innerHTML=ico('bell')+(result.unread?'<span class="notify-badge">'+(result.unread>99?'99+':result.unread)+'</span>':'');
+  button.title=result.unread?result.unread+' thông báo chưa đọc':'Thông báo';
+ }catch(e){}
+}
 function routeForView(v){return {dash:'tong-quan',reports:'bao-cao',emps:'nhan-vien',att:'cham-cong',leave:'nghi-phep',overtime:'tang-ca',pay:'bang-luong',org:'co-cau',cfg:'cau-hinh',profile:'ho-so'}[v]||v}
 function viewFromHash(){var value=(location.hash||'#/tong-quan').replace(/^#\/?/,'');return { 'tong-quan':'dash','bao-cao':'reports','nhan-vien':'emps','cham-cong':'att','nghi-phep':'leave','tang-ca':'overtime','bang-luong':'pay','co-cau':'org','cau-hinh':'cfg','ho-so':'profile' }[value]||'dash'}
 function go(v){view=v;q='';fd='';resetViews();var next='#/'+routeForView(v);if(location.hash!==next)history.pushState({view:v},'',next);render()}

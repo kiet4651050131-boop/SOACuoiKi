@@ -593,10 +593,10 @@ class FaceStore:
                     if status == "rejected" and row["status"] == "re_enroll_pending" and row["approved_template_cipher"]:
                         connection.execute("""
                             UPDATE face_profiles SET
-                                status='approved',expires_at=NULL,reenroll_allowed=0,
-                                decided_by=?,decided_at=?,rejection_reason=?
+                                status='approved',expires_at=NULL,reenroll_allowed=0,rejection_reason='',
+                                decided_by=?,decided_at=?
                             WHERE employee_id=?
-                        """, (decided_by, now, reason, employee_id))
+                        """, (decided_by, now, employee_id))
                         connection.execute("COMMIT")
                         return True
                     connection.execute("ROLLBACK")
@@ -616,12 +616,17 @@ class FaceStore:
                     """, (decided_by, now, employee_id))
                 else:
                     next_status = "approved" if row["approved_template_cipher"] else "rejected"
+                    next_reason = "" if (
+                        status == "rejected"
+                        and row["status"] == "re_enroll_pending"
+                        and row["approved_template_cipher"]
+                    ) else reason
                     connection.execute("""
                         UPDATE face_profiles SET
                             pending_template_cipher=NULL,pending_image_cipher=NULL,
                             status=?,expires_at=NULL,decided_by=?,decided_at=?,rejection_reason=?
                         WHERE employee_id=?
-                    """, (next_status, decided_by, now, reason, employee_id))
+                    """, (next_status, decided_by, now, next_reason, employee_id))
                 connection.execute("COMMIT")
                 return True
             except Exception:

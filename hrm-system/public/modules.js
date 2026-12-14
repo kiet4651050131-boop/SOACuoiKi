@@ -103,6 +103,13 @@ function vDashSimple(d, attendanceMode, supplemental) {
   var hello = hr < 11 ? 'Chào buổi sáng' : hr < 14 ? 'Chào buổi trưa' : hr < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
   var dowName = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'][now.getDay()];
   var sub = dowName + ', ' + dmy(d.today) + '/' + d.today.slice(0, 4) + (d.pending_for_me ? '. Có ' + d.pending_for_me + ' đơn nghỉ đang chờ bạn duyệt' : '');
+  var monthSummary = supplemental && supplemental.summary ? supplemental.summary : {};
+  var progressTotal = me.role === 'employee' ? Number(monthSummary.std_days || 0) : Number(d.headcount || 0);
+  var progressDone = me.role === 'employee'
+    ? Number(monthSummary.present || 0) + Number(monthSummary.paid_leave || 0)
+    : Number(d.present_today || 0);
+  var progressRatio = progressTotal ? Math.min(100, Math.round(progressDone / progressTotal * 100)) : 0;
+  var progressCirc = 263.89;
   var chk = '';
   if (d.my_today) {
     var t = d.my_today;
@@ -113,8 +120,7 @@ function vDashSimple(d, attendanceMode, supplemental) {
   }
   if (attendanceMode.mode !== 'emergency' && chk) chk = chk.replace(/<button class="btn acc"[^>]*>[^<]*<\/button>/, '<button class="btn acc" onclick="go(\'kiosk\')">Quét khuôn mặt</button>');
   if (attendanceMode.mode === 'emergency') h += '<div class="card simple-emergency"><b>Đang bật chế độ chấm công khẩn cấp</b><p class="mut">Bạn có thể chấm công bằng tay trong thời gian được Admin cho phép.</p></div>';
-  h += '<div class="hero"><div><h1>' + hello + ', ' + esc(me.name.trim().split(/\s+/).pop()) + '</h1><p>' + esc(sub) + '</p>' + (chk || '') + '</div></div>';
-
+  h += '<section class="hero"><button class="notify-bell" id="notifyBell" onclick="go(\'notifications\')" aria-label="Mở thông báo" title="Thông báo">' + ico('bell') + '</button><div class="hero-copy"><div class="eyebrow">' + esc(ROLES[me.role] || 'HRM') + ' · HÔM NAY</div><h1>' + hello + ', ' + esc(me.name.trim().split(/\s+/).pop()) + '</h1><p>' + esc(sub) + '</p>' + (chk || '') + '</div><div class="hero-side"><div class="hero-clock"><span class="hero-clock-label">Giờ hiện tại</span><strong id="dashboardClock">--:--:--</strong></div><div class="hero-progress"><svg viewBox="0 0 100 100" role="img" aria-label="Tiến độ tháng"><circle class="progress-track" cx="50" cy="50" r="42"></circle><circle class="progress-value" cx="50" cy="50" r="42" stroke-dasharray="' + (progressCirc * progressRatio / 100).toFixed(2) + ' ' + progressCirc + '"></circle></svg><div><strong>' + progressRatio + '%</strong><span>' + progressDone + '/' + progressTotal + ' ngày</span></div></div></div></section>';
   var k = '';
   if (me.role === 'manager' && d.headcount !== undefined) {
     k += kpi('Nhân sự', d.headcount, '', 'people') + kpi('Đi làm hôm nay', d.present_today, '', 'check') + kpi('Nghỉ phép hôm nay', d.on_leave_today, '', 'leave') + kpi('Mới vào 30 ngày', d.new_hires_30d, '', 'spark');
@@ -185,6 +191,7 @@ async function vDash() {
   }
   var totalPeople=Math.max(0,Number(d.headcount||0)),checkedIn=Math.min(totalPeople,Math.max(0,Number(d.present_today||0))),ratio=totalPeople?Math.round(checkedIn/totalPeople*100):0,circ=263.89;
   h += '<section class="hero"><div class="hero-copy"><div class="eyebrow">'+esc(ROLES[me.role]||'HRM')+' · HÔM NAY</div><h1>' + hello + ', ' + esc(me.name.trim().split(/\s+/).pop()) + '</h1><p>' + esc(sub) + '</p>' + (chk || '') + '</div><div class="hero-side"><div class="hero-clock"><span class="hero-clock-label">Giờ hiện tại</span><strong id="dashboardClock">--:--:--</strong></div><div class="hero-progress"><svg viewBox="0 0 100 100" role="img" aria-label="Tỷ lệ đi làm hôm nay"><circle class="progress-track" cx="50" cy="50" r="42"></circle><circle class="progress-value" cx="50" cy="50" r="42" stroke-dasharray="'+(circ*ratio/100).toFixed(2)+' '+circ+'"></circle></svg><div><strong>'+ratio+'%</strong><span>'+checkedIn+'/'+totalPeople+' đi làm</span></div></div></div></section>';
+  h = h.replace('<section class="hero">', '<section class="hero"><button class="notify-bell" id="notifyBell" onclick="go(\'notifications\')" aria-label="Mở thông báo" title="Thông báo">' + ico('bell') + '</button>');
   var k = '';
   if (d.headcount !== undefined) {
     k += kpi('Nhân sự', d.headcount, '', 'people') + kpi('Đi làm hôm nay', d.present_today, '', 'check') + kpi('Nghỉ phép hôm nay', d.on_leave_today, '', 'leave') + kpi('Mới vào 30 ngày', d.new_hires_30d, '', 'spark');
@@ -829,6 +836,10 @@ function faceStatusText(status, open, requiresReenrollment) {
   if (status === 'approved' && open) return 'Đã duyệt · đã được HR mở quyền đăng ký lại';
   return ({ pending: 'Chờ HR duyệt', approved: 'Đã duyệt', rejected: 'Bị từ chối', re_enroll_pending: 'Chờ HR duyệt yêu cầu đăng ký lại', not_registered: 'Chưa đăng ký' }[status] || 'Chưa đăng ký');
 }
+function faceReviewStatusText(face) {
+  if (face.status === 're_enroll_pending' && face.has_pending_image) return 'Chờ HR duyệt mẫu khuôn mặt mới';
+  return faceStatusText(face.status, false, false);
+}
 function kioskCaptureSample() {
   var video = $('kioskVideo');
   if (kioskActionName !== 'enroll') return toast('Hãy mở camera đăng ký trước khi chụp mẫu.', 'error');
@@ -912,7 +923,7 @@ async function vKiosk() {
       (punchAction === 'check-in' ? 'Check-in' : 'Check-out') + '</button></div><button class="btn acc" onclick="kioskPunch()" style="width:100%;margin-top:8px">Xác minh & chấm công</button>'
     : '';
   var h = '<div class="card"><h2>Đăng ký khuôn mặt & chấm công</h2><p class="mut">Bạn chỉ cần chụp 3 ảnh rõ mặt trong một lần đăng ký. Hệ thống dùng khuôn mặt để xác minh, không dựa vào quần áo hoặc phông nền. Ảnh đăng ký được bảo vệ trong quá trình HR đối chiếu và mẫu khuôn mặt được mã hóa khi lưu.</p>' +
-    '<p>Trạng thái hiện tại: <strong>' + esc(statusText) + '</strong></p>' + (faceState.rejection_reason ? '<div class="err">Lý do từ chối: ' + esc(faceState.rejection_reason) + '</div>' : '') +
+    '<p>Trạng thái hiện tại: <strong>' + esc(statusText) + '</strong></p>' + (faceState.status === 'rejected' && faceState.rejection_reason ? '<div class="err">Lý do từ chối: ' + esc(faceState.rejection_reason) + '</div>' : '') +
     '<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;align-items:start"><div><video id="kioskVideo" muted playsinline style="width:100%;max-height:420px;background:#102938;border-radius:16px;object-fit:cover"></video><div id="kioskStatus" class="mut" style="margin-top:10px">Chưa mở camera.</div></div><div>' +
     '<label style="display:flex;gap:8px;align-items:flex-start"><input id="kioskConsent" type="checkbox" style="width:auto;margin-top:5px"><span>Tôi đồng ý gửi 3 ảnh khuôn mặt lên hệ thống nội bộ để xác minh chấm công.</span></label>' +
     '<p class="mut">' + esc(attendanceMessage) + '</p>' + punchControls +
@@ -933,13 +944,15 @@ async function vKiosk() {
         : '';
       var actions = face.status === 'pending'
           ? '<button class="btn s" onclick="kioskDecision(' + face.employee_id + ',\'approved\')">Duyệt</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối</button>'
+          : face.status === 're_enroll_pending' && face.has_pending_image
+            ? '<button class="btn s" onclick="kioskDecision(' + face.employee_id + ',\'approved\')">Duyệt</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối</button>'
           : face.status === 're_enroll_pending'
             ? '<button class="btn g s" onclick="kioskReopen(' + face.employee_id + ')">Mở đăng ký lại</button> <button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Từ chối yêu cầu</button>'
             : face.status === 'approved' && Array.isArray(face.possible_duplicate_with) && face.possible_duplicate_with.length
               ? '<button class="btn r s" onclick="kioskDecision(' + face.employee_id + ',\'rejected\')">Tạm khóa mẫu trùng</button>'
               : '<span class="mut">—</span>';
       return '<div class="li"><span><strong>' + esc(face.employee.code + ' · ' + face.employee.name) + '</strong><small class="mut">' +
-        esc(faceStatusText(face.status, false, false)) + ' · đã cập nhật ' + face.version +
+        esc(faceReviewStatusText(face)) + ' · đã cập nhật ' + face.version +
         '</small>' + duplicateWarning + '</span><span>' + image + ' ' + actions + '</span></div>';
     }).join('');
     $('v').innerHTML += '<div class="card" style="margin-top:16px"><h2>Danh sách khuôn mặt <span class="tag t-wa">' +
