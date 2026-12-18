@@ -923,7 +923,7 @@ async function vKiosk() {
       (punchAction === 'check-in' ? 'Check-in' : 'Check-out') + '</button></div><button class="btn acc" onclick="kioskPunch()" style="width:100%;margin-top:8px">Xác minh & chấm công</button>'
     : '';
   var h = '<div class="card"><h2>Đăng ký khuôn mặt & chấm công</h2><p class="mut">Bạn chỉ cần chụp 3 ảnh rõ mặt trong một lần đăng ký. Hệ thống dùng khuôn mặt để xác minh, không dựa vào quần áo hoặc phông nền. Ảnh đăng ký được bảo vệ trong quá trình HR đối chiếu và mẫu khuôn mặt được mã hóa khi lưu.</p>' +
-    '<p>Trạng thái hiện tại: <strong>' + esc(statusText) + '</strong></p>' + (faceState.status === 'rejected' && faceState.rejection_reason ? '<div class="err">Lý do từ chối: ' + esc(faceState.rejection_reason) + '</div>' : '') +
+    '<p>Trạng thái hiện tại: <strong>' + esc(statusText) + '</strong></p>' +
     '<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;align-items:start"><div><video id="kioskVideo" muted playsinline style="width:100%;max-height:420px;background:#102938;border-radius:16px;object-fit:cover"></video><div id="kioskStatus" class="mut" style="margin-top:10px">Chưa mở camera.</div></div><div>' +
     '<label style="display:flex;gap:8px;align-items:flex-start"><input id="kioskConsent" type="checkbox" style="width:auto;margin-top:5px"><span>Tôi đồng ý gửi 3 ảnh khuôn mặt lên hệ thống nội bộ để xác minh chấm công.</span></label>' +
     '<p class="mut">' + esc(attendanceMessage) + '</p>' + punchControls +
